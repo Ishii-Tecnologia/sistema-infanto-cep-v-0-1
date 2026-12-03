@@ -37,6 +37,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { getClassroomScope, ClassroomScope } from '@/services/classroomScope'
 import { useAuth } from '@/contexts/AuthContext'
+import { extractFieldErrors, isAuthExpiredError } from '@/lib/pocketbase/errors'
 
 export default function AttendancePage() {
   const { toast } = useToast()
@@ -46,6 +47,9 @@ export default function AttendancePage() {
   const classroomScope: ClassroomScope = getClassroomScope(user)
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [selectedLessonId, setSelectedLessonId] = useState<string>('')
+  // Aula escolhida por ID na listagem (não por índice): a listagem pode ter
+  // mais de um registro com o mesmo "#n" (ex.: sessão 2 em 2026 e 2027), e o
+  // usuário precisa ver a data junto do número para escolher a certa.
   const [selectedClassroom, setSelectedClassroom] = useState<ClassroomId>(
     classroomScope && classroomScope !== 'all' ? classroomScope : 'A',
   )
@@ -70,9 +74,18 @@ export default function AttendancePage() {
       const data = await lessonService.getAll(schoolYear.year)
       setLessons(data)
 
-      const active = data.find((l) => l.status === 'scheduled')
-      if (active) {
-        setSelectedLessonId(active.id)
+      // Aula padrão: a primeira "scheduled" CUJA DATA ainda não passou — não
+      // simplesmente a primeira agendada da lista, que pode ser um sábado antigo
+      // (o ano tem 30+ aulas, e aulas passadas seguem com status 'scheduled').
+      const today = new Date()
+      today.setHours(0, 0, 0, 0)
+      const upcoming = data.find((l) => {
+        if (l.status !== 'scheduled') return false
+        const lessonDate = new Date(`${l.date.slice(0, 10)}T12:00:00`)
+        return lessonDate >= today
+      })
+      if (upcoming) {
+        setSelectedLessonId(upcoming.id)
       } else if (data.length > 0) {
         setSelectedLessonId(data[0].id)
       }
@@ -233,9 +246,14 @@ export default function AttendancePage() {
         description: `Presenças da Sala ${selectedClassroom} gravadas com sucesso.`,
       })
     } catch (err: any) {
+      const isAuth = isAuthExpiredError(err)
+      const fieldErrors = extractFieldErrors(err)
+      const detail = isAuth
+        ? 'Sua sessão expirou. Faça login novamente e repita a gravação.'
+        : Object.values(fieldErrors).join(' ') || err?.message || 'Ocorreu uma falha na gravação.'
       toast({
         title: 'Erro ao salvar chamada',
-        description: err?.message || 'Ocorreu uma falha na gravação.',
+        description: detail,
         variant: 'destructive',
       })
     } finally {
@@ -285,11 +303,19 @@ export default function AttendancePage() {
                 <SelectValue placeholder="Selecione o sábado" />
               </SelectTrigger>
               <SelectContent>
-                {lessons.map((l) => (
-                  <SelectItem key={l.id} value={l.id} className="text-xs">
-                    #{l.session_number} • {formatDate(l.date)} - {l.central_theme}
-                  </SelectItem>
-                ))}
+                {lessons.map((l) => {
+                  // Datas repetem "#n" entre anos (ex.: sessão 2 em 2026 e 2027);
+                  // sem a data junto, a escolha da aula fica ambígua para o usuário.
+                  const dateStr = formatDate(l.date)
+                  const label = `${dateStr} • Aula #${l.session_number}`
+                  return (
+                    <SelectItem key={l.id} value={l.id} className="text-xs">
+                      {l.status === 'canceled'
+                        ? `${label} (CANCELADA)`
+                        : `${label} - ${l.central_theme}`}
+                    </SelectItem>
+                  )
+                })}
               </SelectContent>
             </Select>
           </div>

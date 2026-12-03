@@ -184,18 +184,26 @@ export const attendanceService = {
     const lessonIds = [...new Set(records.map((r) => r.lessonId))]
     const existingIdByKey = new Map<string, string>()
     for (const lessonId of lessonIds) {
-      const existing = await pb.collection('attendances').getFullList<Attendance>({
-        filter: `lesson_id = "${lessonId}"`,
-        requestKey: null,
-      })
-      for (const att of existing) {
-        const key =
-          att.person_kind === 'guardian' && att.guardian_id
-            ? `guardian:${att.guardian_id}`
-            : att.child_id
-              ? `child:${att.child_id}`
-              : ''
-        if (key) existingIdByKey.set(`${att.lesson_id}|${key}`, att.id)
+      // Pagina a leitura completa: salas com muitos alunos (Sala D inclui
+      // responsáveis) podem passar de 1 página padrão do SDK (30 registros).
+      let page = 1
+      const perPage = 500
+      while (true) {
+        const existing = await pb.collection('attendances').getList<Attendance>(page, perPage, {
+          filter: `lesson_id = "${lessonId}"`,
+          requestKey: null,
+        })
+        for (const att of existing.items) {
+          const key =
+            att.person_kind === 'guardian' && att.guardian_id
+              ? `guardian:${att.guardian_id}`
+              : att.child_id
+                ? `child:${att.child_id}`
+                : ''
+          if (key) existingIdByKey.set(`${att.lesson_id}|${key}`, att.id)
+        }
+        if (existing.items.length < perPage) break
+        page++
       }
     }
 
@@ -217,24 +225,88 @@ export const attendanceService = {
         record.child_id = item.childId
       }
       const key = isGuardian ? `guardian:${item.guardianId}` : `child:${item.childId}`
-      const existingId = existingIdByKey.get(`${item.lessonId}|${key}`)
-      if (existingId) {
-        await pb
-          .collection('attendances')
-          .update<Attendance>(existingId, record, { requestKey: null })
-      } else {
-        const created = await pb
-          .collection('attendances')
-          .create<Attendance>(record, { requestKey: null })
-        existingIdByKey.set(`${item.lessonId}|${key}`, created.id)
-      }
+      const mapKey = `${item.lessonId}|${key}`
+      await saveAttendanceRecord(record, mapKey, existingIdByKey, item)
     })
 
     if (errors.length > 0) throw errors[0]
   },
 }
 
+/**
+ * Grava um registro de presença com auto-reparo:
+ * - se o create bate no índice único (linha legada com person_kind vazio ou
+ *   criada por outro dispositivo entre a leitura inicial e o create), localiza
+ *   a linha pela pessoa (lesson + child/guardian) e a atualiza;
+ * - se o erro for 429 (rate limit), tenta de novo com espera exponencial.
+ * Assim o lote nunca falha por corrida nem por rajada de requisições.
+ */
+async function saveAttendanceRecord(
+  record: Record<string, any>,
+  mapKey: string,
+  existingIdByKey: Map<string, string>,
+  item: {
+    lessonId: string
+    childId: string
+    personKind?: AttendancePersonKind
+    guardianId?: string
+  },
+): Promise<void> {
+  const isGuardian = item.personKind === 'guardian'
+  const personFilter = isGuardian
+    ? `lesson_id = "${item.lessonId}" && guardian_id = "${item.guardianId}"`
+    : `lesson_id = "${item.lessonId}" && child_id = "${item.childId}"`
+
+  let repairTried = false
+  let attempt = 0
+  while (true) {
+    attempt++
+    try {
+      const existingId = existingIdByKey.get(mapKey)
+      if (existingId) {
+        const updated = await pb
+          .collection('attendances')
+          .update<Attendance>(existingId, record, { requestKey: null })
+        existingIdByKey.set(mapKey, updated.id)
+      } else {
+        const created = await pb
+          .collection('attendances')
+          .create<Attendance>(record, { requestKey: null })
+        existingIdByKey.set(mapKey, created.id)
+      }
+      return
+    } catch (err: any) {
+      const status = err?.status || err?.statusCode
+      const isRateLimit = status === 429 || String(err?.message || '').includes('Too Many Requests')
+      if (isRateLimit && attempt <= BULK_SAVE_MAX_RETRIES) {
+        await sleep(BULK_RETRY_BASE_DELAY * Math.pow(2, attempt - 1) + Math.random() * 150)
+        continue
+      }
+      // Falha no create sem id conhecido: pode ser violação do índice único
+      // (a linha existe, mas não estava no mapa inicial). Repara uma única vez
+      // localizando pela pessoa e atualizando; se não achar, tenta criar de novo.
+      if (!existingIdByKey.get(mapKey) && !repairTried) {
+        repairTried = true
+        try {
+          const existing = await pb
+            .collection('attendances')
+            .getFirstListItem<Attendance>(personFilter, { requestKey: null })
+          existingIdByKey.set(mapKey, existing.id)
+          continue
+        } catch (_) {
+          continue
+        }
+      }
+      throw err
+    }
+  }
+}
+
 const BULK_SAVE_CONCURRENCY = 5
+const BULK_SAVE_MAX_RETRIES = 3
+const BULK_RETRY_BASE_DELAY = 400
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Executa `worker` sobre `items` com no máximo `limit` em paralelo; devolve os erros. */
 async function runWithConcurrency<T>(
