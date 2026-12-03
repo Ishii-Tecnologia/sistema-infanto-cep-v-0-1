@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T15:53:56.240Z",
+  "generatedAt": "2026-12-03T16:07:20.812Z",
   "collections": [
     {
       "name": "users",
@@ -543,7 +543,7 @@
         {
           "name": "child_id",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "children"
         },
@@ -586,10 +586,24 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "person_kind",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["child", "guardian"]
+        },
+        {
+          "name": "guardian_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "guardians"
         }
       ],
       "indexes": [
-        "CREATE UNIQUE INDEX idx_attendances_lesson_child ON attendances (lesson_id, child_id)"
+        "CREATE UNIQUE INDEX `idx_attendances_lesson_person` ON `attendances` (lesson_id, person_kind, child_id, guardian_id)"
       ]
     },
     {
