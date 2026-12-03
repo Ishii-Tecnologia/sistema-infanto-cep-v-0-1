@@ -86,35 +86,46 @@ export default function AttendancePage() {
   }, [launchedLessonIds])
   // Aulas cuja confirmação de relançamento o usuário já respondeu na sessão.
   const confirmAskedRef = useRef<Set<string>>(new Set())
-  // Aulas cujo aviso de chamada já lançada já foi exibido na sessão.
-  const noticeShownRef = useRef<Set<string>>(new Set())
+  // Espelhos do estado lidos dentro de efeitos sem depender deles (evita
+  // recarregar a chamada quando crianças/roster/aulas terminam de chegar).
+  const childrenRef = useRef<Child[]>([])
+  const salaDGuardiansRef = useRef<RosterParticipant[]>([])
+  const lessonsRef = useRef<Lesson[]>([])
+  useEffect(() => {
+    childrenRef.current = children
+  }, [children])
+  useEffect(() => {
+    salaDGuardiansRef.current = salaDGuardians
+  }, [salaDGuardians])
+  useEffect(() => {
+    lessonsRef.current = lessons
+  }, [lessons])
   // Data da aula atual (usada na mensagem de confirmação).
   const [currentLessonDate, setCurrentLessonDate] = useState<string>('')
   // Diálogo de confirmação de relançamento (chamada já gravada nesta data).
   const [reLaunchDialogOpen, setReLaunchDialogOpen] = useState(false)
   const resolveRelaunchRef = useRef<((ok: boolean) => void) | null>(null)
 
-  useEffect(() => {
-    if (!academicLoading) {
-      loadLessons()
-    }
-  }, [schoolYear.year, academicLoading])
-
   /**
-   * Quais aulas já têm chamada gravada na sala selecionada (uma consulta
-   * paginada), e a pré-seleção: se houver lançamentos, a aula seguinte à última
-   * lançada (em ordem de data); senão, a primeira agendada cuja data ainda não
-   * passou (fallback: a primeira agendada da lista). Só roda uma vez por
-   * carregamento da página — não troca a aula quando o usuário muda de sala.
+   * Carga inicial (e troca de sala) em PARALELO: aulas+planos, os IDs das
+   * aulas já lançadas na sala e a lista de famílias (necessária só para o
+   * roster da Sala D) saem juntos — antes, cada consulta esperava a anterior,
+   * e o primeiro render ficava preso na cascata.
    */
   useEffect(() => {
-    if (lessons.length === 0) return
+    if (academicLoading) return
     let cancelled = false
-    const applyPreselection = (launchedIds: Set<string>) => {
+    setLoading(true)
+
+    const applyPreselection = (orderedLessons: Lesson[], launchedIds: Set<string>) => {
       if (cancelled) return
-      const ordered = [...lessons].sort(
+      const ordered = [...orderedLessons].sort(
         (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
       )
+      if (ordered.length === 0) return
+      // Se houver lançamentos, a aula seguinte à última lançada (em ordem de
+      // data); senão, a primeira agendada cuja data ainda não passou (fallback:
+      // a primeira agendada da lista).
       const lastLaunched = [...ordered]
         .reverse()
         .find((l) => launchedIds.has(l.id) && l.status !== 'canceled')
@@ -130,152 +141,115 @@ export default function AttendancePage() {
           return new Date(`${l.date.slice(0, 10)}T12:00:00`) >= today
         })
         if (upcoming) setSelectedLessonId(upcoming.id)
-        else if (ordered.length > 0) setSelectedLessonId(ordered[0].id)
+        else setSelectedLessonId(ordered[0].id)
       }
+      preselectAppliedRef.current = true
     }
 
-    // Enquanto a consulta não responde, mantém a aula selecionada como está.
-    attendanceService
-      .getLaunchedLessonIds(selectedClassroom)
-      .then((ids) => {
+    const familiesPromise =
+      selectedClassroom === 'D' ? familyService.getAll('all') : Promise.resolve([] as Family[])
+
+    Promise.all([
+      lessonService.getAll(schoolYear.year),
+      attendanceService.getLaunchedLessonIds(selectedClassroom),
+      familiesPromise,
+      // Lista da chamada: crianças da sala, sem expand (a ficha usa só os
+      // campos escalares) — o expand de família pesava sem necessidade.
+      childService.getAll(selectedClassroom, classroomScope),
+    ])
+      .then(([data, launchedIds, allFamilies, classChildren]) => {
         if (cancelled) return
-        const launched = new Set(ids)
+        setLessons(data)
+        setChildren(classChildren)
+        childrenRef.current = classChildren
+        const launched = new Set(launchedIds)
         setLaunchedLessonIds(launched)
+        // Roster da Sala D depende só das famílias — pode renderizar junto.
+        const roster =
+          selectedClassroom === 'D'
+            ? getClassroomRoster('D', allFamilies).filter((p) => p.kind === 'guardian')
+            : []
+        salaDGuardiansRef.current = roster
+        setSalaDGuardians(roster)
         if (!preselectAppliedRef.current) {
-          preselectAppliedRef.current = true
-          applyPreselection(launched)
+          applyPreselection(data, launched)
+        } else {
+          // Troca de sala: mantém a aula escolhida (a listagem é por data,
+          // comum a todas as salas); recarrega só as presenças da sala.
+          setSelectedLessonId((prev) => (data.some((l) => l.id === prev) ? prev : ''))
         }
       })
       .catch((err) => {
-        console.error('Erro ao verificar aulas lançadas:', err)
-        if (!preselectAppliedRef.current) {
+        console.error('Erro ao carregar a chamada:', err)
+        if (!cancelled && !preselectAppliedRef.current) {
           preselectAppliedRef.current = true
-          applyPreselection(new Set())
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+  }, [schoolYear.year, academicLoading, selectedClassroom, classroomScope])
+
+  /**
+   * Presenças da aula selecionada: só dispara quando o usuário já tem uma
+   * aula escolhida — nunca antes, e sem expand (usa só campos escalares).
+   */
+  useEffect(() => {
+    if (!selectedLessonId) return
+    let cancelled = false
+    setLoading(true)
+    attendanceService
+      .getByLessonAndClassroom(selectedLessonId, selectedClassroom)
+      .then((existingAttendances) => {
+        if (cancelled) return
+        // Mapeia registros existentes (crianças E responsáveis da Sala D)
+        const attMap: Record<
+          string,
+          { status: AttendanceStatus; justification: string; notes: string }
+        > = {}
+        for (const att of existingAttendances) {
+          if (att.person_kind === 'guardian' && att.guardian_id) {
+            attMap[`guardian:${att.guardian_id}`] = {
+              status: att.status,
+              justification: att.justification || '',
+              notes: att.notes || '',
+            }
+          } else if (att.child_id) {
+            attMap[att.child_id] = {
+              status: att.status,
+              justification: att.justification || '',
+              notes: att.notes || '',
+            }
+          }
+        }
+        // Para crianças sem chamada ainda, padrão inicial é "presente" ao tocar.
+        // A Sala D pode ainda estar esperando o roster (famílias): usa o valor
+        // atual via ref, sem re-disparar este efeito.
+        for (const c of childrenRef.current) {
+          if (!attMap[c.id]) {
+            attMap[c.id] = { status: 'present', justification: '', notes: '' }
+          }
+        }
+        for (const g of salaDGuardiansRef.current) {
+          if (!attMap[g.key]) {
+            attMap[g.key] = { status: 'present', justification: '', notes: '' }
+          }
+        }
+        setAttendances(attMap)
+        setCurrentLessonDate(lessonsRef.current.find((l) => l.id === selectedLessonId)?.date || '')
+        setHasSavedAttendance(existingAttendances.length > 0)
+      })
+      .catch((err) => console.error('Erro ao carregar chamada:', err))
+      .finally(() => {
+        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
     }
-  }, [lessons, selectedClassroom])
-
-  const loadLessons = async () => {
-    try {
-      setLoading(true)
-      const data = await lessonService.getAll(schoolYear.year)
-      setLessons(data)
-
-      // Aula padrão: a primeira "scheduled" CUJA DATA ainda não passou — não
-      // simplesmente a primeira agendada da lista, que pode ser um sábado antigo
-      // (o ano tem 30+ aulas, e aulas passadas seguem com status 'scheduled').
-      const today = new Date()
-      today.setHours(0, 0, 0, 0)
-      const upcoming = data.find((l) => {
-        if (l.status !== 'scheduled') return false
-        const lessonDate = new Date(`${l.date.slice(0, 10)}T12:00:00`)
-        return lessonDate >= today
-      })
-      if (upcoming) {
-        setSelectedLessonId(upcoming.id)
-      } else if (data.length > 0) {
-        setSelectedLessonId(data[0].id)
-      }
-    } catch (err) {
-      console.error('Erro ao carregar aulas:', err)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (selectedLessonId && selectedClassroom) {
-      loadClassroomAttendance()
-    }
+    // children/salaDGuardians/lessons entram via refs, lendo o estado atual na
+    // hora — o efeito não precisa re-disparar por causa deles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLessonId, selectedClassroom])
-
-  const loadClassroomAttendance = async () => {
-    try {
-      setLoading(true)
-      const lesson = lessons.find((l) => l.id === selectedLessonId)
-      const [classChildren, existingAttendances, allFamilies] = await Promise.all([
-        childService.getAll(selectedClassroom, classroomScope),
-        attendanceService.getByLessonAndClassroom(selectedLessonId, selectedClassroom),
-        selectedClassroom === 'D' ? familyService.getAll('all') : Promise.resolve([] as Family[]),
-      ])
-
-      setChildren(classChildren)
-
-      // Sala D: responsáveis marcados entram na chamada (via classroomRoster).
-      const rosterGuardians =
-        selectedClassroom === 'D'
-          ? getClassroomRoster('D', allFamilies).filter((p) => p.kind === 'guardian')
-          : []
-      setSalaDGuardians(rosterGuardians)
-
-      // Mapeia registros existentes (crianças E responsáveis da Sala D)
-      const attMap: Record<
-        string,
-        { status: AttendanceStatus; justification: string; notes: string }
-      > = {}
-
-      for (const att of existingAttendances) {
-        if (att.person_kind === 'guardian' && att.guardian_id) {
-          attMap[`guardian:${att.guardian_id}`] = {
-            status: att.status,
-            justification: att.justification || '',
-            notes: att.notes || '',
-          }
-        } else if (att.child_id) {
-          attMap[att.child_id] = {
-            status: att.status,
-            justification: att.justification || '',
-            notes: att.notes || '',
-          }
-        }
-      }
-
-      // Para crianças sem chamada ainda, padrão inicial é não definido ou presente ao tocar
-      for (const c of classChildren) {
-        if (!attMap[c.id]) {
-          attMap[c.id] = {
-            status: 'present',
-            justification: '',
-            notes: '',
-          }
-        }
-      }
-
-      // Responsáveis da Sala D sem chamada ainda: mesmo padrão das crianças
-      for (const g of rosterGuardians) {
-        if (!attMap[g.key]) {
-          attMap[g.key] = {
-            status: 'present',
-            justification: '',
-            notes: '',
-          }
-        }
-      }
-
-      setAttendances(attMap)
-      setCurrentLessonDate(lesson?.date || '')
-      const hasExisting = existingAttendances.length > 0
-      setHasSavedAttendance(hasExisting)
-      // Lançamento já realizado nesta data: no primeiro acesso à aula/sala na
-      // sessão, avisa o operador (a gravação só acontece ao clicar em Salvar).
-      const noticeKey = `${selectedLessonId}|${selectedClassroom}`
-      if (hasExisting && !noticeShownRef.current.has(noticeKey)) {
-        noticeShownRef.current.add(noticeKey)
-        toast({
-          title: 'Chamada já lançada nesta data',
-          description: `Já existem ${existingAttendances.length} presença(s) gravada(s) para esta aula. Revise as marcações e clique em Salvar Chamada para atualizar os dados.`,
-          duration: 8000,
-        })
-      }
-    } catch (err) {
-      console.error('Erro ao carregar chamada:', err)
-    } finally {
-      setLoading(false)
-    }
-  }
 
   /**
    * Pergunta ao operador se deseja atualizar uma chamada já lançada. Resolve

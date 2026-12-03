@@ -11,12 +11,15 @@ import {
 export const lessonService = {
   async getAll(year?: number): Promise<Lesson[]> {
     const filter = year ? `year = ${year}` : ''
-    const lessons = await pb.collection('lessons').getFullList<Lesson>({
-      filter,
-      sort: 'date',
-    })
-
-    const plans = await pb.collection('lesson_plans').getFullList<LessonPlan>()
+    // Aulas e planos em paralelo: eram sequenciais e atrasavam o primeiro
+    // render das telas que listam os sábados letivos.
+    const [lessons, plans] = await Promise.all([
+      pb.collection('lessons').getFullList<Lesson>({
+        filter,
+        sort: 'date',
+      }),
+      pb.collection('lesson_plans').getFullList<LessonPlan>(),
+    ])
     const planMap = new Map<string, LessonPlan[]>()
     for (const p of plans) {
       const list = planMap.get(p.lesson_id) || []
@@ -101,9 +104,12 @@ export const lessonService = {
 
 export const attendanceService = {
   async getByLessonAndClassroom(lessonId: string, classroom: ClassroomId): Promise<Attendance[]> {
+    // Sem expand: os consumidores (chamada da sala) usam apenas os campos
+    // escalares (child_id/guardian_id/status/...), e o expand de 80+ relações
+    // pesava muito no carregamento da chamada.
     return pb.collection('attendances').getFullList<Attendance>({
       filter: `lesson_id = "${lessonId}" && classroom = "${classroom}"`,
-      expand: 'child_id,guardian_id',
+      requestKey: null,
     })
   },
 
@@ -123,19 +129,33 @@ export const attendanceService = {
    */
   async getLaunchedLessonIds(classroom: ClassroomId): Promise<string[]> {
     const ids = new Set<string>()
-    let page = 1
     const perPage = 500
-    while (true) {
-      const res = await pb.collection('attendances').getList<Attendance>(page, perPage, {
-        filter: `classroom = "${classroom}"`,
-        fields: 'lesson_id',
-        requestKey: null,
-      })
-      for (const att of res.items) {
-        if (att.lesson_id) ids.add(att.lesson_id)
+    // Primeira página define o total; páginas seguintes (raro: mais de 500
+    // presenças na sala) são buscadas em paralelo.
+    const first = await pb.collection('attendances').getList<Attendance>(1, perPage, {
+      filter: `classroom = "${classroom}"`,
+      fields: 'lesson_id',
+      requestKey: null,
+    })
+    for (const att of first.items) {
+      if (att.lesson_id) ids.add(att.lesson_id)
+    }
+    const totalPages = Math.ceil(first.totalItems / perPage)
+    if (totalPages > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, i) =>
+          pb.collection('attendances').getList<Attendance>(i + 2, perPage, {
+            filter: `classroom = "${classroom}"`,
+            fields: 'lesson_id',
+            requestKey: null,
+          }),
+        ),
+      )
+      for (const res of rest) {
+        for (const att of res.items) {
+          if (att.lesson_id) ids.add(att.lesson_id)
+        }
       }
-      if (res.items.length < perPage) break
-      page++
     }
     return [...ids]
   },

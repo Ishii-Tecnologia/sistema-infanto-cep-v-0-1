@@ -578,10 +578,13 @@ export const childService = {
     const effective = scopeValue && scopeValue !== 'all' ? scopeValue : classroom
     let filter = effective ? `classroom = "${effective}"` : ''
     if (scopeValue === null) filter = 'id = ""'
+    // Sem expand: os consumidores (chamada, DimDim, Biblioteca) usam apenas os
+    // campos escalares — o expand de família pesava em telas que carregam a
+    // lista de crianças na abertura.
     return pb.collection('children').getFullList<Child>({
       filter,
       sort: 'name',
-      expand: 'family_id',
+      requestKey: null,
     })
   },
 
