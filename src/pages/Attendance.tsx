@@ -73,6 +73,17 @@ export default function AttendancePage() {
   const [saving, setSaving] = useState(false)
   // Lançamento já realizado para a aula selecionada (algum registro gravado)?
   const [hasSavedAttendance, setHasSavedAttendance] = useState(false)
+  // IDs das aulas que já têm presenças gravadas na sala selecionada (badge
+  // "✓ Lançada" no seletor e base da pré-seleção da próxima aula).
+  const [launchedLessonIds, setLaunchedLessonIds] = useState<Set<string>>(new Set())
+  // Pré-seleção da próxima aula a lançar ainda não aplicada (evita re-selecionar
+  // por cima da escolha manual do usuário quando as presenças terminarem de carregar).
+  const preselectAppliedRef = useRef(false)
+  // Reflete o conjunto atual sem depender do closure do efeito de pré-seleção.
+  const launchedLessonIdsRef = useRef<Set<string>>(launchedLessonIds)
+  useEffect(() => {
+    launchedLessonIdsRef.current = launchedLessonIds
+  }, [launchedLessonIds])
   // Aulas cuja confirmação de relançamento o usuário já respondeu na sessão.
   const confirmAskedRef = useRef<Set<string>>(new Set())
   // Aulas cujo aviso de chamada já lançada já foi exibido na sessão.
@@ -88,6 +99,64 @@ export default function AttendancePage() {
       loadLessons()
     }
   }, [schoolYear.year, academicLoading])
+
+  /**
+   * Quais aulas já têm chamada gravada na sala selecionada (uma consulta
+   * paginada), e a pré-seleção: se houver lançamentos, a aula seguinte à última
+   * lançada (em ordem de data); senão, a primeira agendada cuja data ainda não
+   * passou (fallback: a primeira agendada da lista). Só roda uma vez por
+   * carregamento da página — não troca a aula quando o usuário muda de sala.
+   */
+  useEffect(() => {
+    if (lessons.length === 0) return
+    let cancelled = false
+    const applyPreselection = (launchedIds: Set<string>) => {
+      if (cancelled) return
+      const ordered = [...lessons].sort(
+        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+      )
+      const lastLaunched = [...ordered]
+        .reverse()
+        .find((l) => launchedIds.has(l.id) && l.status !== 'canceled')
+      if (lastLaunched) {
+        const idx = ordered.findIndex((l) => l.id === lastLaunched.id)
+        const next = ordered[idx + 1]
+        setSelectedLessonId((next ?? lastLaunched).id)
+      } else {
+        const today = new Date()
+        today.setHours(0, 0, 0, 0)
+        const upcoming = ordered.find((l) => {
+          if (l.status !== 'scheduled') return false
+          return new Date(`${l.date.slice(0, 10)}T12:00:00`) >= today
+        })
+        if (upcoming) setSelectedLessonId(upcoming.id)
+        else if (ordered.length > 0) setSelectedLessonId(ordered[0].id)
+      }
+    }
+
+    // Enquanto a consulta não responde, mantém a aula selecionada como está.
+    attendanceService
+      .getLaunchedLessonIds(selectedClassroom)
+      .then((ids) => {
+        if (cancelled) return
+        const launched = new Set(ids)
+        setLaunchedLessonIds(launched)
+        if (!preselectAppliedRef.current) {
+          preselectAppliedRef.current = true
+          applyPreselection(launched)
+        }
+      })
+      .catch((err) => {
+        console.error('Erro ao verificar aulas lançadas:', err)
+        if (!preselectAppliedRef.current) {
+          preselectAppliedRef.current = true
+          applyPreselection(new Set())
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [lessons, selectedClassroom])
 
   const loadLessons = async () => {
     try {
@@ -305,6 +374,15 @@ export default function AttendancePage() {
       ]
 
       await attendanceService.bulkSaveAttendances(payload)
+      // A aula recém-gravada entra no conjunto de "já lançadas" (badge ✓ no
+      // seletor) sem esperar nova leitura do banco.
+      setLaunchedLessonIds((prev) => {
+        if (prev.has(selectedLessonId)) return prev
+        const next = new Set(prev)
+        next.add(selectedLessonId)
+        return next
+      })
+      setHasSavedAttendance(true)
       toast({
         title: 'Chamada salva no servidor!',
         description: `Presenças da Sala ${selectedClassroom} gravadas com sucesso.`,
@@ -373,6 +451,14 @@ export default function AttendancePage() {
             <Select value={selectedLessonId} onValueChange={setSelectedLessonId}>
               <SelectTrigger className="h-9 text-xs">
                 <SelectValue placeholder="Selecione o sábado" />
+                {hasSavedAttendance && currentLesson && (
+                  <Badge
+                    variant="outline"
+                    className="ml-2 hidden sm:inline-flex border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-[10px] px-1.5 py-0 gap-0.5"
+                  >
+                    ✓ Lançada
+                  </Badge>
+                )}
               </SelectTrigger>
               <SelectContent>
                 {lessons.map((l) => {
@@ -380,11 +466,25 @@ export default function AttendancePage() {
                   // sem a data junto, a escolha da aula fica ambígua para o usuário.
                   const dateStr = formatDate(l.date)
                   const label = `${dateStr} • Aula #${l.session_number}`
+                  const launched = launchedLessonIds.has(l.id)
                   return (
                     <SelectItem key={l.id} value={l.id} className="text-xs">
-                      {l.status === 'canceled'
-                        ? `${label} (CANCELADA)`
-                        : `${label} - ${l.central_theme}`}
+                      <span
+                        className={
+                          launched
+                            ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                            : undefined
+                        }
+                      >
+                        {l.status === 'canceled'
+                          ? `${label} (CANCELADA)`
+                          : `${label} - ${l.central_theme}`}
+                      </span>
+                      {launched && (
+                        <span className="ml-2 inline-flex items-center rounded border border-emerald-300 bg-emerald-50 px-1 text-[10px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400">
+                          ✓ Lançada
+                        </span>
+                      )}
                     </SelectItem>
                   )
                 })}

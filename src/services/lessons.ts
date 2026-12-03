@@ -115,6 +115,32 @@ export const attendanceService = {
   },
 
   /**
+   * IDs das aulas que já têm PELO MENOS UM registro de presença gravado na
+   * sala informada — base do badge "✓ Lançada" no seletor de Sábado Letivo e
+   * da pré-seleção da próxima aula a lançar. Uma única leitura paginada
+   * (classroom = sala), coletando só o campo lesson_id; o SDK limita cada
+   * página a 30 registros por padrão, por isso a paginação manual.
+   */
+  async getLaunchedLessonIds(classroom: ClassroomId): Promise<string[]> {
+    const ids = new Set<string>()
+    let page = 1
+    const perPage = 500
+    while (true) {
+      const res = await pb.collection('attendances').getList<Attendance>(page, perPage, {
+        filter: `classroom = "${classroom}"`,
+        fields: 'lesson_id',
+        requestKey: null,
+      })
+      for (const att of res.items) {
+        if (att.lesson_id) ids.add(att.lesson_id)
+      }
+      if (res.items.length < perPage) break
+      page++
+    }
+    return [...ids]
+  },
+
+  /**
    * Grava a chamada de uma pessoa da sala. Crianças: personKind 'child' e
    * childId preenchido (person_kind fica implícito). Responsáveis da Sala D:
    * personKind 'guardian', childId null e guardianId preenchido — presenças
