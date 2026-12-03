@@ -128,7 +128,7 @@ export const schoolYearService = {
 
   async getActive(): Promise<AnoLetivo | null> {
     try {
-      return await pb.collection('ano_letivo').getFirstListItem<AnoLetivo>("status='ativo'", {
+      return await pb.collection('ano_letivo').getFirstListItem<AnoLetivo>('status = "ativo"', {
         sort: '-ano',
         expand: 'replicado_de',
       })
@@ -200,7 +200,7 @@ export const schoolYearService = {
   async getSabados(anoLetivoId: string): Promise<SabadoLetivo[]> {
     if (!anoLetivoId) return []
     return pb.collection('sabado_letivo').getFullList<SabadoLetivo>({
-      filter: `ano_letivo_id='${anoLetivoId}'`,
+      filter: `ano_letivo_id = "${anoLetivoId}"`,
       sort: 'data',
       expand: 'lesson_id',
     })
@@ -232,7 +232,7 @@ export const schoolYearService = {
   async getJanelas(anoLetivoId: string): Promise<JanelaFeriado[]> {
     if (!anoLetivoId) return []
     return pb.collection('janela_feriado').getFullList<JanelaFeriado>({
-      filter: `ano_letivo_id='${anoLetivoId}'`,
+      filter: `ano_letivo_id = "${anoLetivoId}"`,
       sort: 'data_inicio',
     })
   },
@@ -314,7 +314,7 @@ export const schoolYearService = {
     let janelasCount = 0
     try {
       const janelas = await pb.collection('janela_feriado').getFullList<JanelaFeriado>({
-        filter: `ano_letivo_id='${id}'`,
+        filter: `ano_letivo_id = "${id}"`,
       })
       for (const j of janelas) {
         await pb.collection('janela_feriado').delete(j.id)
@@ -328,7 +328,7 @@ export const schoolYearService = {
     let sabadosCount = 0
     try {
       const sabados = await pb.collection('sabado_letivo').getFullList<SabadoLetivo>({
-        filter: `ano_letivo_id='${id}'`,
+        filter: `ano_letivo_id = "${id}"`,
       })
       for (const s of sabados) {
         await pb.collection('sabado_letivo').delete(s.id)
@@ -347,7 +347,7 @@ export const schoolYearService = {
         // Remover presenças da aula
         try {
           const atts = await pb.collection('attendances').getFullList<{ id: string }>({
-            filter: `lesson_id='${l.id}'`,
+            filter: `lesson_id = "${l.id}"`,
           })
           for (const a of atts) {
             await pb.collection('attendances').delete(a.id)
@@ -359,7 +359,7 @@ export const schoolYearService = {
         // Remover planos pedagógicos da aula
         try {
           const plans = await pb.collection('lesson_plans').getFullList<{ id: string }>({
-            filter: `lesson_id='${l.id}'`,
+            filter: `lesson_id = "${l.id}"`,
           })
           for (const p of plans) {
             await pb.collection('lesson_plans').delete(p.id)
@@ -382,7 +382,7 @@ export const schoolYearService = {
     // 4. Se algum outro ano letivo apontava para este em replicado_de, limpa a referência
     try {
       const dependentYears = await pb.collection('ano_letivo').getFullList<AnoLetivo>({
-        filter: `replicado_de='${id}'`,
+        filter: `replicado_de = "${id}"`,
       })
       for (const dep of dependentYears) {
         await pb.collection('ano_letivo').update(dep.id, { replicado_de: '' })

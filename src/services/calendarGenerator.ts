@@ -321,7 +321,8 @@ export async function syncOrRegenerateCalendar(
   if (existingLessons.length === 0 && parsedStartYear) {
     const lessonsByDatePrefix = await withRetry(() =>
       pb.collection('lessons').getFullList<Lesson>({
-        filter: `date >= '${parsedStartYear}-01-01' && date <= '${parsedStartYear}-12-31'`,
+        // PocketBase só aceita valores de filtro entre aspas DUPLAS; aspas simples devolvem 400.
+        filter: `date >= "${parsedStartYear}-01-01" && date <= "${parsedStartYear}-12-31"`,
         sort: 'session_number',
       }),
     )
