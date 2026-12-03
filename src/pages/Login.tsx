@@ -93,7 +93,11 @@ export default function Login() {
         </div>
 
         <div className="mt-12 pt-6 border-t border-white/10 text-xs text-sky-200/60 flex items-center justify-between">
-          <span>{academicLoading ? 'Ano Letivo' : `Ano Letivo ${schoolYear.year}`}</span>
+          <span>
+            {academicLoading
+              ? 'Ano Letivo'
+              : `Ano Letivo ${schoolYear?.year ?? new Date().getFullYear()}`}
+          </span>
           <span className="flex items-center gap-1">
             <Heart className="h-3 w-3 text-rose-400" /> Amor & Educação
           </span>
