@@ -48,6 +48,7 @@ import {
 import { getClassroomScope, ClassroomScope } from '@/services/classroomScope'
 import { useAuth } from '@/contexts/AuthContext'
 import { extractFieldErrors, isAuthExpiredError } from '@/lib/pocketbase/errors'
+import ImageLightbox from '@/components/ImageLightbox'
 
 export default function AttendancePage() {
   const { toast } = useToast()
@@ -97,6 +98,8 @@ export default function AttendancePage() {
   // Diálogo de confirmação de relançamento (chamada já gravada nesta data).
   const [reLaunchDialogOpen, setReLaunchDialogOpen] = useState(false)
   const resolveRelaunchRef = useRef<((ok: boolean) => void) | null>(null)
+  // Lightbox de foto ampliada (criança ou responsável da chamada).
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null)
 
   /**
    * Carga inicial (e troca de sala) em PARALELO: aulas+planos, os IDs das
@@ -553,11 +556,24 @@ export default function AttendancePage() {
                   <div className="flex items-center space-x-2.5">
                     <div className="h-10 w-10 rounded-full overflow-hidden bg-slate-200 shrink-0">
                       {photoDisplayUrl(child) ? (
-                        <img
-                          src={photoDisplayUrl(child)!}
-                          alt={child.name}
-                          className="h-full w-full object-cover"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightbox({
+                              src: photoDisplayUrl(child)!,
+                              title: child.name,
+                            })
+                          }
+                          aria-label={`Ampliar foto de ${child.name}`}
+                          title="Ampliar foto"
+                          className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                        >
+                          <img
+                            src={photoDisplayUrl(child)!}
+                            alt={child.name}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
                       ) : (
                         <div className="h-full w-full flex items-center justify-center font-bold text-slate-600 text-xs">
                           {child.name.slice(0, 2).toUpperCase()}
@@ -690,11 +706,24 @@ export default function AttendancePage() {
                     <div className="flex items-center space-x-2.5">
                       <div className="h-10 w-10 rounded-full overflow-hidden bg-slate-300 shrink-0 flex items-center justify-center">
                         {g.guardian && photoDisplayUrl(g.guardian) ? (
-                          <img
-                            src={photoDisplayUrl(g.guardian, '100x100')!}
-                            alt={rosterParticipantName(g)}
-                            className="h-full w-full object-cover"
-                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                src: photoDisplayUrl(g.guardian)!,
+                                title: rosterParticipantName(g),
+                              })
+                            }
+                            aria-label={`Ampliar foto de ${rosterParticipantName(g)}`}
+                            title="Ampliar foto"
+                            className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                          >
+                            <img
+                              src={photoDisplayUrl(g.guardian, '100x100')!}
+                              alt={rosterParticipantName(g)}
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
                         ) : (
                           <div className="h-full w-full flex items-center justify-center font-bold text-slate-600 text-xs">
                             {rosterParticipantName(g).slice(0, 2).toUpperCase()}
@@ -838,6 +867,15 @@ export default function AttendancePage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Lightbox da foto ampliada — sobre a página/modal de presenças; fechar
+         (X, clique no fundo ou ESC) não altera o estado da chamada. */}
+      <ImageLightbox
+        src={lightbox?.src ?? null}
+        alt={lightbox?.title}
+        title={lightbox?.title}
+        onClose={() => setLightbox(null)}
+      />
     </div>
   )
 }
