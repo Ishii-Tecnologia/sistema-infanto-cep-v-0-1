@@ -76,14 +76,6 @@ export default function AttendancePage() {
   // IDs das aulas que já têm presenças gravadas na sala selecionada (badge
   // "✓ Lançada" no seletor e base da pré-seleção da próxima aula).
   const [launchedLessonIds, setLaunchedLessonIds] = useState<Set<string>>(new Set())
-  // Pré-seleção da próxima aula a lançar ainda não aplicada (evita re-selecionar
-  // por cima da escolha manual do usuário quando as presenças terminarem de carregar).
-  const preselectAppliedRef = useRef(false)
-  // Reflete o conjunto atual sem depender do closure do efeito de pré-seleção.
-  const launchedLessonIdsRef = useRef<Set<string>>(launchedLessonIds)
-  useEffect(() => {
-    launchedLessonIdsRef.current = launchedLessonIds
-  }, [launchedLessonIds])
   // Aulas cuja confirmação de relançamento o usuário já respondeu na sessão.
   const confirmAskedRef = useRef<Set<string>>(new Set())
   // Espelhos do estado lidos dentro de efeitos sem depender deles (evita
@@ -143,7 +135,6 @@ export default function AttendancePage() {
         if (upcoming) setSelectedLessonId(upcoming.id)
         else setSelectedLessonId(ordered[0].id)
       }
-      preselectAppliedRef.current = true
     }
 
     const familiesPromise =
@@ -171,19 +162,14 @@ export default function AttendancePage() {
             : []
         salaDGuardiansRef.current = roster
         setSalaDGuardians(roster)
-        if (!preselectAppliedRef.current) {
-          applyPreselection(data, launched)
-        } else {
-          // Troca de sala: mantém a aula escolhida (a listagem é por data,
-          // comum a todas as salas); recarrega só as presenças da sala.
-          setSelectedLessonId((prev) => (data.some((l) => l.id === prev) ? prev : ''))
-        }
+        // A regra roda SEMPRE que a sala muda (e na carga inicial): aula
+        // posterior à última lançada da sala recém-carregada. A escolha manual
+        // do operador segue valendo até a PRÓXIMA troca de sala — nada aqui
+        // re-dispara depois (aulas não recarregam sem mudar de sala/ano).
+        applyPreselection(data, launched)
       })
       .catch((err) => {
         console.error('Erro ao carregar a chamada:', err)
-        if (!cancelled && !preselectAppliedRef.current) {
-          preselectAppliedRef.current = true
-        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -191,8 +177,9 @@ export default function AttendancePage() {
   }, [schoolYear.year, academicLoading, selectedClassroom, classroomScope])
 
   /**
-   * Presenças da aula selecionada: só dispara quando o usuário já tem uma
-   * aula escolhida — nunca antes, e sem expand (usa só campos escalares).
+   * Presenças da aula selecionada: dispara quando o efeito de carga definiu a
+   * aula (pré-seleção por sala) ou quando o operador escolhe manualmente —
+   * sem expand (usa só campos escalares).
    */
   useEffect(() => {
     if (!selectedLessonId) return

@@ -8,6 +8,12 @@ import {
   AttendanceStatus,
 } from '@/types'
 
+/** Resposta da rota GET /ceps/launched-lessons?classroom=X (pb_hook). */
+export interface LaunchedLessonsResponse {
+  classroom?: string
+  lesson_ids?: string[]
+}
+
 export const lessonService = {
   async getAll(year?: number): Promise<Lesson[]> {
     const filter = year ? `year = ${year}` : ''
@@ -123,11 +129,35 @@ export const attendanceService = {
   /**
    * IDs das aulas que já têm PELO MENOS UM registro de presença gravado na
    * sala informada — base do badge "✓ Lançada" no seletor de Sábado Letivo e
-   * da pré-seleção da próxima aula a lançar. Uma única leitura paginada
-   * (classroom = sala), coletando só o campo lesson_id; o SDK limita cada
-   * página a 30 registros por padrão, por isso a paginação manual.
+   * da pré-seleção da próxima aula a lançar.
+   *
+   * Caminho rápido: rota no servidor (GET /ceps/launched-lessons?classroom=X),
+   * que deduplica os lesson_id localmente e devolve só a lista de IDs —
+   * presenças de uma sala chegam a dezenas de milhares e não podem atravessar
+   * a rede a cada troca de sala. Sem a rota (backend antigo), mantém o
+   * fallback de leitura paginada.
    */
   async getLaunchedLessonIds(classroom: ClassroomId): Promise<string[]> {
+    try {
+      const res = await pb.send<LaunchedLessonsResponse>('/ceps/launched-lessons', {
+        method: 'GET',
+        query: { classroom },
+        requestKey: null,
+      })
+      if (res && Array.isArray(res.lesson_ids)) {
+        return res.lesson_ids
+      }
+      // Resposta inesperada: cai para o caminho clássico abaixo.
+    } catch (err: any) {
+      const status = err?.status || err?.statusCode
+      // Erro de auth/negócio: propaga (não adianta repetir 4 páginas).
+      if (status && status !== 404 && status !== 405) {
+        throw err
+      }
+      // Rota inexistente (deploy antigo): usa o fallback paginado.
+      console.warn('Rota launched-lessons indisponível; usando leitura paginada:', err)
+    }
+
     const ids = new Set<string>()
     const perPage = 500
     // Primeira página define o total; páginas seguintes (raro: mais de 500
