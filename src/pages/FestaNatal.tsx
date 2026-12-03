@@ -76,26 +76,32 @@ export default function FestaNatalPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <Gift className="h-6 w-6 text-rose-600" />
-            Festa de Natal — Buscar Família
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Busque a família e consulte as entregas das sacolinhas de Natal.
-          </p>
-          {/* Totais da lista completa (não mudam com a busca): família + crianças */}
-          {!loading && families.length > 0 && (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+          {/* Total de famílias na MESMA LINHA do título; total de crianças
+              empilhado logo abaixo (pedido do usuário). Totais da lista
+              completa — não mudam com a busca. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Gift className="h-6 w-6 text-rose-600" />
+              Festa de Natal — Buscar Família
+            </h1>
+            {!loading && families.length > 0 && (
               <Badge variant="outline" className="gap-1.5 text-xs">
                 <Users className="h-3.5 w-3.5" aria-hidden="true" />
                 {totalFamilies} {totalFamilies === 1 ? 'família' : 'famílias'}
               </Badge>
+            )}
+          </div>
+          {!loading && families.length > 0 && (
+            <div className="mt-1">
               <Badge variant="outline" className="gap-1.5 text-xs">
                 <Baby className="h-3.5 w-3.5" aria-hidden="true" />
                 {totalChildren} {totalChildren === 1 ? 'criança' : 'crianças'}
               </Badge>
             </div>
           )}
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+            Busque a família e consulte as entregas das sacolinhas de Natal.
+          </p>
           {!accessLoading && !canLaunch && (
             <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
               <Eye className="h-3 w-3" aria-hidden="true" />
