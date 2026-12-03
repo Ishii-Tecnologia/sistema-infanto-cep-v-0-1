@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Gift, Eye, Search, Users } from 'lucide-react'
+import { Gift, Eye, Search, Users, Baby } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { familyService } from '@/services/families'
@@ -62,6 +62,11 @@ export default function FestaNatalPage() {
 
   const filtered = families.filter((f) => familyMatchesSearch(f, search))
 
+  // Totais da lista COMPLETA carregada do banco — ficam fixos no topo e NÃO
+  // mudam com a busca, para o usuário ver sempre o tamanho da lista inteira.
+  const totalFamilies = families.length
+  const totalChildren = families.reduce((sum, f) => sum + (f.children?.length || 0), 0)
+
   const handleCloseFamily = () => {
     setSelected(null)
     loadFamilies()
@@ -78,6 +83,19 @@ export default function FestaNatalPage() {
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
             Busque a família e consulte as entregas das sacolinhas de Natal.
           </p>
+          {/* Totais da lista completa (não mudam com a busca): família + crianças */}
+          {!loading && families.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="gap-1.5 text-xs">
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                {totalFamilies} {totalFamilies === 1 ? 'família' : 'famílias'}
+              </Badge>
+              <Badge variant="outline" className="gap-1.5 text-xs">
+                <Baby className="h-3.5 w-3.5" aria-hidden="true" />
+                {totalChildren} {totalChildren === 1 ? 'criança' : 'crianças'}
+              </Badge>
+            </div>
+          )}
           {!accessLoading && !canLaunch && (
             <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
               <Eye className="h-3 w-3" aria-hidden="true" />
