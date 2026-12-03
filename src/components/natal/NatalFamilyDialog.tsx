@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Eye, Gift, Phone, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Eye, Gift, Phone, Trash2, Percent } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,6 +19,17 @@ import { natalEntregasService, formatNatalDateTime, NatalEntrega } from '@/servi
 import { photoDisplayUrl } from '@/services/photos'
 import { ImageLightbox } from '@/components/ImageLightbox'
 import { NatalLaunchDialog } from '@/components/natal/NatalLaunchDialog'
+import {
+  fetchNatalAttendancePct,
+  isChildEligible,
+  ChildAttendancePct,
+} from '@/services/natalEligibility'
+import { settingsService } from '@/services/settings'
+import {
+  FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT,
+  FESTA_NATAL_MIN_PRESENCE_PCT_KEY,
+  normalizeMinPresencePct,
+} from '@/services/natalEligibility'
 
 interface NatalFamilyDialogProps {
   family: Family | null
@@ -57,6 +68,12 @@ function ageLabelFromBirthDate(birthDate?: string): string {
  * ampliado usado no cadastro de famílias (ImageLightbox), que funciona sobre
  * modal Radix (pointer-events-auto no root).
  *
+ * Elegibilidade da sacolinha: a criança só é ELEGÍVEL quando o percentual de
+ * presença no ano letivo ATIVO (rota server /ceps/natal-attendance-pct) atinge
+ * o mínimo configurado em system_settings (festa_natal_min_presence_pct,
+ * default 70%). Crianças não elegíveis aparecem com selo "X% de presença —
+ * abaixo do mínimo" e o NatalLaunchDialog recebe apenas as elegíveis.
+ *
  * Quando canLaunch é false, a ficha abre em modo somente visualização: o botão
  * de lançar é substituído por um aviso discreto ("Somente visualização") e o
  * botão de excluir lançamento também fica oculto. O NatalLaunchDialog mantém a
@@ -74,6 +91,11 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   } | null>(null)
   const [entregaToDelete, setEntregaToDelete] = useState<NatalEntrega | null>(null)
   const [deleting, setDeleting] = useState(false)
+  /** Percentuais de presença do ano ativo (child_id -> dados), do servidor. */
+  const [pctByChild, setPctByChild] = useState<Record<string, ChildAttendancePct>>({})
+  /** Mínimo configurado em Configurações (default 70). */
+  const [minPct, setMinPct] = useState<number>(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT)
+  const [pctLoading, setPctLoading] = useState(false)
   const { hasRole } = useAuth()
   // Excluir lançamento: só admin autorizado (some no modo somente visualização).
   const canDeleteEntrega = canLaunch && hasRole(['admin'])
@@ -120,6 +142,29 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [familyId])
 
+  // Percentuais + mínimo configurado: carregados UMA vez (dados globais, não
+  // por família) quando o diálogo é montado — a página só monta este diálogo
+  // com uma família selecionada.
+  useEffect(() => {
+    let active = true
+    setPctLoading(true)
+    Promise.all([
+      fetchNatalAttendancePct().catch(() => null),
+      settingsService.getSetting(FESTA_NATAL_MIN_PRESENCE_PCT_KEY).catch(() => null),
+    ])
+      .then(([pctRes, minPctRaw]) => {
+        if (!active) return
+        setPctByChild(pctRes?.children || {})
+        setMinPct(normalizeMinPresencePct(minPctRaw))
+      })
+      .finally(() => {
+        if (active) setPctLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   /** Abre o lightbox com a foto do responsável/criança (arquivo novo ou Base64 legado). */
   const openPhotoLightbox = (person: Guardian | Child, relationshipOrSala?: string) => {
     const photoSrc = photoDisplayUrl(person)
@@ -130,6 +175,20 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
       description: relationshipOrSala,
     })
   }
+
+  /**
+   * Crianças ELEGÍVEIS desta família (percentual >= mínimo configurado). Criança
+   * sem dado de presença é tratada como elegível (não bloqueia) — ver
+   * isChildEligible em services/natalEligibility.
+   */
+  const eligibleChildren = useMemo(
+    () =>
+      (family?.children || []).filter((c) => {
+        const info = pctByChild[c.id]
+        return isChildEligible(info?.pct, minPct)
+      }),
+    [family, pctByChild, minPct],
+  )
 
   return (
     <Dialog open={!!family} onOpenChange={(o) => !o && onClose()}>
@@ -198,8 +257,13 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                   const photoSrc = photoDisplayUrl(c)
                   const age = ageLabelFromBirthDate(c.birth_date)
                   const sala = getClassroomBadge(c.classroom).rawName
+                  const pctInfo = pctByChild[c.id]
+                  const eligible = isChildEligible(pctInfo?.pct, minPct)
                   return (
-                    <div key={c.id} className="flex items-center gap-2 py-0.5">
+                    <div
+                      key={c.id}
+                      className={`flex items-center gap-2 py-0.5 ${eligible ? '' : 'opacity-60'}`}
+                    >
                       <button
                         type="button"
                         onClick={(e) => {
@@ -228,6 +292,28 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                         {c.name}
                         {age ? ` — ${age}` : ''}
                       </p>
+                      {pctLoading ? (
+                        <span className="text-[10px] text-muted-foreground">…</span>
+                      ) : pctInfo ? (
+                        <span
+                          className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                            eligible
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                              : 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                          }`}
+                        >
+                          <Percent className="h-2.5 w-2.5" aria-hidden="true" />
+                          {pctInfo.pct}% de presença
+                          {!eligible && ` — abaixo do mínimo (${minPct}%)`}
+                        </span>
+                      ) : (
+                        <span
+                          className="ml-auto inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
+                          title="Sem chamadas lançadas na sala desta criança no ano letivo ativo."
+                        >
+                          sem presença registrada
+                        </span>
+                      )}
                     </div>
                   )
                 })}
@@ -367,6 +453,10 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
             {launchOpen && (
               <NatalLaunchDialog
                 family={family}
+                eligibleChildren={eligibleChildren}
+                minPresencePct={minPct}
+                pctByChild={pctByChild}
+                pctLoading={pctLoading}
                 onClose={() => setLaunchOpen(false)}
                 onSaved={() => {
                   setLaunchOpen(false)

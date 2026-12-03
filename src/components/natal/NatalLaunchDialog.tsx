@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Camera, Image as ImageIcon, Gift, Lock } from 'lucide-react'
+import { Camera, Image as ImageIcon, Gift, Lock, Percent, Baby } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -12,14 +12,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Family } from '@/types'
+import { Family, Child } from '@/types'
 import { natalEntregasService, formatNatalDateTime } from '@/services/natalEntregas'
 import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
+import { isChildEligible, ChildAttendancePct } from '@/services/natalEligibility'
 
 interface NatalLaunchDialogProps {
   family: Family
+  /** Crianças elegíveis (percentual >= mínimo) — a sacolinha é para elas. */
+  eligibleChildren: Child[]
+  /** Mínimo configurado (para o rótulo de não elegíveis). */
+  minPresencePct: number
+  /** Percentuais por child_id (mesma fonte do diálogo da família). */
+  pctByChild: Record<string, ChildAttendancePct>
+  pctLoading: boolean
   onClose: () => void
   onSaved: () => void
 }
@@ -27,14 +35,30 @@ interface NatalLaunchDialogProps {
 /**
  * Ficha de lançamento da sacolinha. Montado apenas quando aberto, então o nome
  * sugerido e a data/hora são calculados no momento da abertura.
+ *
+ * Elegibilidade: mostra as CRIANÇAS ELEGÍVEIS da família (percentual de presença
+ * no ano ativo >= mínimo configurado) como sugestão de quem recebe, e lista as
+ * não elegíveis com o selo "X% de presença — abaixo do mínimo". O campo de nome
+ * continua livre (ex.: um responsável pode receber), mas as crianças abaixo do
+ * mínimo aparecem marcadas para conferência do operador.
  */
-export function NatalLaunchDialog({ family, onClose, onSaved }: NatalLaunchDialogProps) {
+export function NatalLaunchDialog({
+  family,
+  eligibleChildren,
+  minPresencePct,
+  pctByChild,
+  pctLoading,
+  onClose,
+  onSaved,
+}: NatalLaunchDialogProps) {
   const { toast } = useToast()
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
 
-  const firstGuardianName = family.guardians?.[0]?.name || ''
-  const [personName, setPersonName] = useState(firstGuardianName)
+  // Nome sugerido: primeira criança ELEGÍVEL; sem criança elegível, o primeiro
+  // responsável (o campo continua editável — um responsável pode receber).
+  const suggestedName = eligibleChildren[0]?.name || family.guardians?.[0]?.name || ''
+  const [personName, setPersonName] = useState(suggestedName)
   const [nameTouched, setNameTouched] = useState(false)
   const [openedAt] = useState<Date>(() => new Date())
   const [photo, setPhoto] = useState<File | null>(null)
@@ -44,10 +68,15 @@ export function NatalLaunchDialog({ family, onClose, onSaved }: NatalLaunchDialo
   const { allowed, loading: accessLoading } = useFestaNatalAccess()
   const blocked = !accessLoading && !allowed
 
+  const ineligibleChildren = (family.children || []).filter((c) => {
+    const info = pctByChild[c.id]
+    return !isChildEligible(info?.pct, minPresencePct)
+  })
+
   // Sugestão do primeiro responsável enquanto o usuário não editar o campo
   useEffect(() => {
-    if (!nameTouched) setPersonName(firstGuardianName)
-  }, [firstGuardianName, nameTouched])
+    if (!nameTouched) setPersonName(suggestedName)
+  }, [suggestedName, nameTouched])
 
   // Preview local da foto escolhida, antes de salvar
   useEffect(() => {
@@ -100,7 +129,7 @@ export function NatalLaunchDialog({ family, onClose, onSaved }: NatalLaunchDialo
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Gift className="h-5 w-5 text-rose-600" />
@@ -119,6 +148,61 @@ export function NatalLaunchDialog({ family, onClose, onSaved }: NatalLaunchDialo
           </div>
         ) : (
           <div className="space-y-4">
+            {/* Crianças elegíveis (>= mínimo) e não elegíveis — conferência do
+                operador antes de digitar quem recebe. */}
+            {(family.children || []).length > 0 && (
+              <div className="space-y-1.5">
+                <Label>Crianças da família</Label>
+                {pctLoading ? (
+                  <p className="text-xs text-muted-foreground">Calculando presenças...</p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {eligibleChildren.length === 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          Nenhuma criança atinge o mínimo de {minPresencePct}% de presença.
+                        </p>
+                      )}
+                      {eligibleChildren.map((c) => {
+                        const info = pctByChild[c.id]
+                        return (
+                          <span
+                            key={c.id}
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900"
+                          >
+                            <Baby className="h-3 w-3" aria-hidden="true" />
+                            {c.name}
+                            {info && (
+                              <span className="inline-flex items-center text-[10px]">
+                                <Percent className="h-2.5 w-2.5" aria-hidden="true" />
+                                {info.pct}%
+                              </span>
+                            )}
+                          </span>
+                        )
+                      })}
+                    </div>
+                    {ineligibleChildren.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {ineligibleChildren.map((c) => {
+                          const info = pctByChild[c.id]
+                          return (
+                            <span
+                              key={c.id}
+                              className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                            >
+                              {c.name} — {info ? `${info.pct}% de presença` : 'sem presença'}
+                              {info && ' — abaixo do mínimo'}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <Label htmlFor="natal-person">Quem está recebendo a sacolinha</Label>
               <VoiceTextInput
