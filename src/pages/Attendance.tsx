@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { lessonService, attendanceService } from '@/services/lessons'
 import { childService, familyService } from '@/services/families'
 import { photoDisplayUrl } from '@/services/photos'
@@ -35,6 +35,16 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { getClassroomScope, ClassroomScope } from '@/services/classroomScope'
 import { useAuth } from '@/contexts/AuthContext'
 import { extractFieldErrors, isAuthExpiredError } from '@/lib/pocketbase/errors'
@@ -61,6 +71,17 @@ export default function AttendancePage() {
   >({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  // Lançamento já realizado para a aula selecionada (algum registro gravado)?
+  const [hasSavedAttendance, setHasSavedAttendance] = useState(false)
+  // Aulas cuja confirmação de relançamento o usuário já respondeu na sessão.
+  const confirmAskedRef = useRef<Set<string>>(new Set())
+  // Aulas cujo aviso de chamada já lançada já foi exibido na sessão.
+  const noticeShownRef = useRef<Set<string>>(new Set())
+  // Data da aula atual (usada na mensagem de confirmação).
+  const [currentLessonDate, setCurrentLessonDate] = useState<string>('')
+  // Diálogo de confirmação de relançamento (chamada já gravada nesta data).
+  const [reLaunchDialogOpen, setReLaunchDialogOpen] = useState(false)
+  const resolveRelaunchRef = useRef<((ok: boolean) => void) | null>(null)
 
   useEffect(() => {
     if (!academicLoading) {
@@ -105,6 +126,7 @@ export default function AttendancePage() {
   const loadClassroomAttendance = async () => {
     try {
       setLoading(true)
+      const lesson = lessons.find((l) => l.id === selectedLessonId)
       const [classChildren, existingAttendances, allFamilies] = await Promise.all([
         childService.getAll(selectedClassroom, classroomScope),
         attendanceService.getByLessonAndClassroom(selectedLessonId, selectedClassroom),
@@ -165,11 +187,41 @@ export default function AttendancePage() {
       }
 
       setAttendances(attMap)
+      setCurrentLessonDate(lesson?.date || '')
+      const hasExisting = existingAttendances.length > 0
+      setHasSavedAttendance(hasExisting)
+      // Lançamento já realizado nesta data: no primeiro acesso à aula/sala na
+      // sessão, avisa o operador (a gravação só acontece ao clicar em Salvar).
+      const noticeKey = `${selectedLessonId}|${selectedClassroom}`
+      if (hasExisting && !noticeShownRef.current.has(noticeKey)) {
+        noticeShownRef.current.add(noticeKey)
+        toast({
+          title: 'Chamada já lançada nesta data',
+          description: `Já existem ${existingAttendances.length} presença(s) gravada(s) para esta aula. Revise as marcações e clique em Salvar Chamada para atualizar os dados.`,
+          duration: 8000,
+        })
+      }
     } catch (err) {
       console.error('Erro ao carregar chamada:', err)
     } finally {
       setLoading(false)
     }
+  }
+
+  /**
+   * Pergunta ao operador se deseja atualizar uma chamada já lançada. Resolve
+   * via AlertDialog (não window.confirm): true = atualizar, false = cancelar.
+   */
+  const askRelaunchConfirmation = () =>
+    new Promise<boolean>((resolve) => {
+      resolveRelaunchRef.current = resolve
+      setReLaunchDialogOpen(true)
+    })
+
+  const settleRelaunchConfirmation = (ok: boolean) => {
+    setReLaunchDialogOpen(false)
+    resolveRelaunchRef.current?.(ok)
+    resolveRelaunchRef.current = null
   }
 
   const handleStatusChange = (childId: string, status: AttendanceStatus) => {
@@ -204,6 +256,18 @@ export default function AttendancePage() {
 
   const handleSaveAttendance = async () => {
     if (!selectedLessonId) return
+
+    // Lançamento já realizado nesta data: confirma com o operador antes de
+    // gravar por cima (uma única vez por aula nesta sessão). Se cancelar,
+    // nada é gravado e as marcações permanecem como estão.
+    const confirmKey = `${selectedLessonId}|${selectedClassroom}`
+    if (hasSavedAttendance && !confirmAskedRef.current.has(confirmKey)) {
+      confirmAskedRef.current.add(confirmKey)
+      const confirmed = await askRelaunchConfirmation()
+      if (!confirmed) {
+        return // nada é gravado
+      }
+    }
 
     try {
       setSaving(true)
@@ -281,6 +345,14 @@ export default function AttendancePage() {
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             Registro de Presença
           </h1>
+          {hasSavedAttendance && currentLesson && (
+            <Badge
+              variant="outline"
+              className="mt-1 border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+            >
+              Chamada de {formatDate(currentLesson.date)} já lançada — salvar vai atualizar os dados
+            </Badge>
+          )}
         </div>
 
         <Button
@@ -677,6 +749,34 @@ export default function AttendancePage() {
             : `Salvar Chamada da ${classrooms.find((c) => c.id === selectedClassroom)?.name || `Sala ${selectedClassroom}`}`}
         </Button>
       </div>
+
+      {/* Confirmação de relançamento: chamada desta data já foi gravada */}
+      <AlertDialog
+        open={reLaunchDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) settleRelaunchConfirmation(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Chamada já lançada nesta data</AlertDialogTitle>
+            <AlertDialogDescription>
+              {currentLessonDate
+                ? `A chamada do sábado ${formatDate(currentLessonDate)} já foi lançada nesta sala.`
+                : 'A chamada desta aula já foi lançada nesta sala.'}{' '}
+              Deseja atualizar os dados e gravar por cima?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => settleRelaunchConfirmation(false)}>
+              Não, cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={() => settleRelaunchConfirmation(true)}>
+              Sim, atualizar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

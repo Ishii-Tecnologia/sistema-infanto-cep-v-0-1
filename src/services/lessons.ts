@@ -161,10 +161,9 @@ export const attendanceService = {
   },
 
   /**
-   * Grava a chamada de toda a sala de uma vez: 1 leitura das presenças existentes
-   * por aula (em vez de 1 busca por aluno), depois create/update em paralelo com
-   * concorrência limitada. Cada requisição usa requestKey nulo para o SDK não
-   * cancelar automaticamente chamadas paralelas. Erros não são engolidos.
+   * Grava a chamada de toda a sala em UMA única requisição (POST
+   * /ceps/attendance-bulk): o backend grava tudo dentro de uma transação.
+   * Se a rota não responder (backend antigo), cai para o modo por-pessoa.
    */
   async bulkSaveAttendances(
     records: Array<{
@@ -179,6 +178,45 @@ export const attendanceService = {
     }>,
   ): Promise<void> {
     if (records.length === 0) return
+
+    // Caminho rápido: 1 requisição para a chamada inteira.
+    try {
+      const res = await pb.send<{ saved?: number; created?: number; updated?: number }>(
+        '/ceps/attendance-bulk',
+        {
+          method: 'POST',
+          body: {
+            lesson_id: records[0].lessonId,
+            records: records.map((r) => ({
+              classroom: r.classroom,
+              status: r.status,
+              justification: r.justification || '',
+              notes: r.notes || '',
+              person_kind: r.personKind || 'child',
+              child_id: r.childId || '',
+              guardian_id: r.guardianId || '',
+            })),
+          },
+        },
+      )
+      if (res && typeof res.saved === 'number') {
+        return
+      }
+      // Rota respondeu mas sem o formato esperado: trata como indisponível.
+      throw Object.assign(new Error('Resposta inesperada do servidor.'), { status: 404 })
+    } catch (bulkErr: any) {
+      // Erro de validação/negócio da rota em lote: propaga (não faz sentido
+      // repetir pessoa por pessoa). Falha de infraestrutura (rota inexistente /
+      // 404): cai para o modo por-pessoa abaixo.
+      const status = bulkErr?.status || bulkErr?.statusCode
+      if (status && status !== 404 && status !== 405) {
+        throw bulkErr
+      }
+      console.warn('Gravação em lote indisponível; usando gravação por pessoa:', bulkErr)
+    }
+
+    // Modo compatibilidade: 1 leitura das presenças existentes por aula, depois
+    // create/update em paralelo com concorrência limitada.
 
     // Uma leitura por aula: mapa "chave da pessoa" -> id da presença existente.
     const lessonIds = [...new Set(records.map((r) => r.lessonId))]
