@@ -17,6 +17,9 @@
 //   ]
 // }
 //
+// Aceita também camelCase (lessonId, childId, guardianId, personKind) e os
+// nomes de lista entries/items no lugar de records.
+//
 // Para cada registro: se já existir presença da mesma pessoa na mesma aula
 // (qualquer variante legada do índice único — person_kind preenchido, vazio ou
 // ausente), ATUALIZA; senão, CRIA. Tudo dentro de uma transação: ou grava a
@@ -39,20 +42,46 @@ routerAdd(
       throw new ForbiddenError('Seu perfil não tem permissão para lançar presença.')
     }
 
+    // Leitura do corpo: e.requestInfo().body é o caminho documentado do JSVM
+    // (o corpo JSON já vem parseado e pode ser lido várias vezes).
+    // e.bindBody({}) com objeto JS solto NÃO popula os campos (o dst precisa
+    // ser struct tipada) e fazia a rota enxergar o corpo vazio — o erro
+    // "Aula não informada (lesson_id)" da v0.0.211, mesmo com o campo no JSON.
     let body = {}
     try {
-      body = e.bindBody({})
+      const infoBody = e.requestInfo().body
+      if (infoBody && typeof infoBody === 'object') {
+        body = infoBody
+      }
     } catch (_) {
       body = {}
     }
 
-    const lessonId = String(body.lesson_id || '')
-    const records = Array.isArray(body.records) ? body.records : []
+    // Aceita as duas convenções de nome (snake_case e camelCase) e os três
+    // nomes de lista, para não quebrar clientes novos nem o fallback
+    // por-pessoa do frontend.
+    const lessonId = String(body.lesson_id || body.lessonId || '')
+    const records = Array.isArray(body.records)
+      ? body.records
+      : Array.isArray(body.entries)
+        ? body.entries
+        : Array.isArray(body.items)
+          ? body.items
+          : []
+
     if (!lessonId) {
       throw new BadRequestError('Aula não informada (lesson_id).')
     }
     if (records.length === 0) {
       throw new BadRequestError('Nenhuma presença para gravar.')
+    }
+
+    // Normalização por item: aceita também camelCase (childId, guardianId,
+    // personKind) vindo de clientes antigos/novos sem quebrar o fallback.
+    for (const r of records) {
+      if (r.child_id === undefined && r.childId !== undefined) r.child_id = r.childId
+      if (r.guardian_id === undefined && r.guardianId !== undefined) r.guardian_id = r.guardianId
+      if (r.person_kind === undefined && r.personKind !== undefined) r.person_kind = r.personKind
     }
 
     // Aula precisa existir (mensagem amigável em vez de erro de relação cru).
