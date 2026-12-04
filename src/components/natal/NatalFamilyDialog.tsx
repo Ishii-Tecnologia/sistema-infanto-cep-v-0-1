@@ -20,7 +20,6 @@ import { photoDisplayUrl } from '@/services/photos'
 import { ImageLightbox } from '@/components/ImageLightbox'
 import { NatalLaunchDialog } from '@/components/natal/NatalLaunchDialog'
 import {
-  fetchNatalAttendancePct,
   isChildEligible,
   ChildAttendancePct,
   isChildAgeExempt,
@@ -31,6 +30,7 @@ import {
   FESTA_NATAL_MIN_PRESENCE_PCT_KEY,
   normalizeMinPresencePct,
 } from '@/services/natalEligibility'
+import { fetchNatalAttendancePctLocal } from '@/services/natalPctLocal'
 import { ageLabelFromBirthDate } from '@/services/natalAge'
 import { settingsService } from '@/services/settings'
 import { useAcademic } from '@/contexts/AcademicContext'
@@ -52,9 +52,12 @@ interface NatalFamilyDialogProps {
  *
  * Elegibilidade da sacolinha: ELEGÍVEL = ISENTA por idade (idade — na data de
  * referência configurada — menor que a Idade Mín. da Sala A) OU percentual de
- * presença no ano letivo ATIVO (rota server /ceps/natal-attendance-pct) >= o
- * mínimo configurado em system_settings (festa_natal_min_presence_pct,
- * default 70%). O percentual só é critério para quem NÃO é isento por idade.
+ * presença no ano letivo ATIVO >= o mínimo configurado em system_settings
+ * (festa_natal_min_presence_pct, default 70%). O percentual é calculado NO
+ * PRÓPRIO FRONTEND (services/natalPctLocal.ts) a partir de lessons e
+ * attendances — a rota do servidor /ceps/natal-attendance-pct deixou de ser a
+ * fonte (produção executava versão antiga do hook mesmo após publish). O
+ * percentual só é critério para quem NÃO é isento por idade.
  * Crianças não elegíveis aparecem com selo "X% de presença — abaixo do mínimo"
  * e o NatalLaunchDialog recebe apenas as elegíveis.
  *
@@ -75,7 +78,7 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   } | null>(null)
   const [entregaToDelete, setEntregaToDelete] = useState<NatalEntrega | null>(null)
   const [deleting, setDeleting] = useState(false)
-  /** Percentuais de presença do ano ativo (child_id -> dados), do servidor. */
+  /** Percentuais de presença do ano ativo (child_id -> dados), calculados no frontend. */
   const [pctByChild, setPctByChild] = useState<Record<string, ChildAttendancePct>>({})
   /** Mínimo configurado em Configurações (default 70). */
   const [minPct, setMinPct] = useState<number>(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT)
@@ -140,13 +143,15 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   // carregar só no mount da página deixava a ficha presa a um resultado antigo
   // (ou vazio, se a única busca do mount falhasse), exibindo "Sem registro de
   // presença" para criança com chamadas lançadas. Em caso de falha, mantém os
-  // dados anteriores (nunca zera silenciosamente) e avisa o usuário.
+  // dados anteriores (nunca zera silenciosamente) e avisa o usuário. O cálculo
+  // é feito aqui no navegador (natalPctLocal) — sem depender do hook do
+  // servidor (que em produção rodava uma versão antiga mesmo após publish).
   useEffect(() => {
     if (!familyId) return
     let active = true
     setPctLoading(true)
     Promise.all([
-      fetchNatalAttendancePct(),
+      fetchNatalAttendancePctLocal(),
       settingsService.getSetting(FESTA_NATAL_MIN_PRESENCE_PCT_KEY).catch(() => null),
       settingsService.getSetting(AGE_REFERENCE_DATE_KEY).catch(() => null),
     ])
@@ -157,7 +162,7 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
         setAgeRef(parseAgeReferenceDate(ageRefRaw))
       })
       .catch((err) => {
-        console.warn('natal-attendance-pct: falha ao carregar percentuais', err)
+        console.warn('natal-pct-local: falha ao carregar percentuais', err)
         if (active) {
           toast({
             title: 'Sistema Infanto-CEP',
