@@ -393,6 +393,31 @@ export default function LibraryPage() {
     }
   }
 
+  // Um empréstimo ativo é qualquer empréstimo ainda não devolvido (em dia ou atrasado)
+  // vinculado a um exemplar deste livro. Usa os dados já carregados na tela.
+  const bookHasActiveLoan = (bookId: string): boolean => {
+    const book = books.find((b) => b.id === bookId)
+    const copyIds = new Set((book?.copies || []).map((c) => c.id))
+    return loans.some(
+      (l) => (l.status === 'active' || l.status === 'overdue') && copyIds.has(l.copy_id),
+    )
+  }
+
+  const BOOK_ACTIVE_LOAN_BLOCK_MESSAGE = (title: string) =>
+    `O livro "${title}" não pode ser excluído enquanto houver empréstimo ativo. Registre a devolução do exemplar antes de excluir a obra do acervo.`
+
+  const handleRequestDeleteBook = (book: Book) => {
+    if (bookHasActiveLoan(book.id)) {
+      toast({
+        title: 'Exclusão não permitida',
+        description: BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title),
+        variant: 'destructive',
+      })
+      return
+    }
+    setDeleteBookTarget(book)
+  }
+
   const handleConfirmDeleteBook = async () => {
     if (!deleteBookTarget) return
 
@@ -402,6 +427,18 @@ export default function LibraryPage() {
     }
 
     const book = deleteBookTarget
+
+    // Dupla verificação: o empréstimo pode ter sido criado após abrir a confirmação
+    if (bookHasActiveLoan(book.id)) {
+      toast({
+        title: 'Exclusão não permitida',
+        description: BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title),
+        variant: 'destructive',
+      })
+      setDeleteBookTarget(null)
+      return
+    }
+
     try {
       setDeletingBook(true)
       await libraryService.deleteBook(book.id)
@@ -422,7 +459,9 @@ export default function LibraryPage() {
       if (checkAuthAndHandleExpired(err)) return
       toast({
         title: 'Erro ao excluir livro',
-        description: getFriendlyDeleteErrorMessage(err),
+        description: bookHasActiveLoan(book.id)
+          ? BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title)
+          : getFriendlyDeleteErrorMessage(err),
         variant: 'destructive',
       })
     } finally {
@@ -792,12 +831,12 @@ export default function LibraryPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => setDeleteBookTarget(book)}
-                            className="text-xs text-rose-600 hover:text-rose-700 h-7 px-2"
+                            onClick={() => handleRequestDeleteBook(book)}
+                            className="text-rose-600 hover:text-rose-700 h-7 w-7 px-0"
                             title="Excluir este livro do acervo"
+                            aria-label={`Excluir o livro ${book.title} do acervo`}
                           >
-                            <Trash2 className="h-3.5 w-3.5 mr-1" />
-                            Excluir
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </div>
