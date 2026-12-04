@@ -15,7 +15,8 @@
 // independente de mudança de sala ou de o campo children.classroom estar
 // desatualizado.
 //
-// A agregação é feita NO SERVIDOR (JSVM percorre attendances em páginas de 500)
+// A agregação é feita NO SERVIDOR (JSVM percorre attendances em páginas de 500,
+// com sort determinístico para a paginação não pular nem repetir registros)
 // para não carregar todas as presenças do ano no cliente. A rota devolve por
 // child_id: total de aulas com chamada lançada para ela, presenças e percentual
 // (0–100, arredondado em 1 casa).
@@ -28,13 +29,25 @@ routerAdd(
   (e) => {
     const app = e.app
 
-    // 1. Ano letivo ativo (status = "ativo"); fallback: maior `ano` cadastrado.
+    // 1. Ano letivo ativo (status = "ativo"); fallbacks: system_settings
+    //    (chave school_year, JSON com campo year) e depois maior `ano`
+    //    cadastrado em ano_letivo.
     let year = 0
     try {
       const active = app.findFirstRecordByFilter('ano_letivo', 'status = "ativo"', '-ano')
       if (active) year = active.getInt('ano')
     } catch (_) {
       year = 0
+    }
+    if (!year) {
+      try {
+        const sy = app.findFirstRecordByFilter('system_settings', 'key = "school_year"', '', 1, 0)
+        const parsed = JSON.parse(sy.getString('value') || '{}')
+        if (typeof parsed.year === 'number' && parsed.year > 0) year = parsed.year
+        else if (parsed.year) year = Number(parsed.year) || 0
+      } catch (_) {
+        year = 0
+      }
     }
     if (!year) {
       try {
@@ -48,8 +61,11 @@ routerAdd(
       return e.json(200, { year: 0, children: {} })
     }
 
-    // 2. Aulas do ano ativo: id -> true (qualquer sala).
-    const lessonsByYear = app.findRecordsByFilter('lessons', 'year = "' + year + '"', '', 0, 0)
+    // 2. Aulas do ano ativo: id -> true (qualquer sala). Comparação NUMÉRICA
+    //    via parâmetro ligado (year é campo number; string pode não casar).
+    const lessonsByYear = app.findRecordsByFilter('lessons', 'year = {:year}', '', 0, 0, {
+      year: year,
+    })
     const lessonExists = {}
     for (const l of lessonsByYear) {
       lessonExists[l.getString('id')] = true
@@ -65,7 +81,9 @@ routerAdd(
 
     let offset = 0
     for (;;) {
-      const recs = app.findRecordsByFilter('attendances', '', '', pageSize, offset)
+      // Sort determinístico: sem ele a ordem entre páginas é indefinida e a
+      // paginação pode pular/repetir registros.
+      const recs = app.findRecordsByFilter('attendances', '', 'id', pageSize, offset)
       if (recs.length === 0) break
       for (const rec of recs) {
         const lessonId = rec.getString('lesson_id')
@@ -102,6 +120,16 @@ routerAdd(
         pct: pct,
       }
     }
+
+    // Diagnóstico: aparece no stream "hooks" dos logs do backend.
+    console.log(
+      '[natal-attendance-pct] ano=' +
+        year +
+        ' aulas=' +
+        Object.keys(lessonExists).length +
+        ' children=' +
+        Object.keys(children).length,
+    )
 
     return e.json(200, { year: year, children: children })
   },

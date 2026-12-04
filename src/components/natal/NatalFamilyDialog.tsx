@@ -135,22 +135,37 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [familyId])
 
-  // Percentuais + mínimo configurado: carregados UMA vez (dados globais, não
-  // por família) quando o diálogo é montado — a página só monta este diálogo
-  // com uma família selecionada.
+  // Percentuais + mínimo configurado: recarregados SEMPRE que o diálogo ABRE
+  // (familyId passa a não-null). Os dados de presença mudam com o tempo —
+  // carregar só no mount da página deixava a ficha presa a um resultado antigo
+  // (ou vazio, se a única busca do mount falhasse), exibindo "Sem registro de
+  // presença" para criança com chamadas lançadas. Em caso de falha, mantém os
+  // dados anteriores (nunca zera silenciosamente) e avisa o usuário.
   useEffect(() => {
+    if (!familyId) return
     let active = true
     setPctLoading(true)
     Promise.all([
-      fetchNatalAttendancePct().catch(() => null),
+      fetchNatalAttendancePct(),
       settingsService.getSetting(FESTA_NATAL_MIN_PRESENCE_PCT_KEY).catch(() => null),
       settingsService.getSetting(AGE_REFERENCE_DATE_KEY).catch(() => null),
     ])
       .then(([pctRes, minPctRaw, ageRefRaw]) => {
         if (!active) return
-        setPctByChild(pctRes?.children || {})
+        if (pctRes) setPctByChild(pctRes.children || {})
         setMinPct(normalizeMinPresencePct(minPctRaw))
         setAgeRef(parseAgeReferenceDate(ageRefRaw))
+      })
+      .catch((err) => {
+        console.warn('natal-attendance-pct: falha ao carregar percentuais', err)
+        if (active) {
+          toast({
+            title: 'Sistema Infanto-CEP',
+            description:
+              'Não foi possível carregar o percentual de presença. Feche e reabra a ficha para tentar novamente.',
+            variant: 'destructive',
+          })
+        }
       })
       .finally(() => {
         if (active) setPctLoading(false)
@@ -158,7 +173,7 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     return () => {
       active = false
     }
-  }, [])
+  }, [familyId])
 
   /** Abre o lightbox com a foto do responsável/criança (arquivo novo ou Base64 legado). */
   const openPhotoLightbox = (person: Guardian | Child, relationshipOrSala?: string) => {
