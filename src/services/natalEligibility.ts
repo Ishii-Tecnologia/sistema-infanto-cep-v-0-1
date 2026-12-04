@@ -58,32 +58,56 @@ export function isChildEligible(pct: number | undefined, minPct: number): boolea
 }
 
 /**
- * Idade mínima para a sacolinha, em ANOS, com referência 01/03 do ano corrente
- * (mesma convenção de classificação de salas do sistema). 0 = sem limite de
- * idade (parâmetro novo, default); qualquer valor > 0 ativa a restrição.
+ * Data de referência (dd/mm) para o cálculo das idades das salas — configurada
+ * no card "Configuração de Salas e Faixas Etárias" (/configuracoes) e salva em
+ * system_settings (chave age_reference_date). Default: 01/03.
  */
-export const FESTA_NATAL_MIN_AGE_KEY = 'festa_natal_min_age'
-export const FESTA_NATAL_MIN_AGE_DEFAULT = 0
+export const AGE_REFERENCE_DATE_KEY = 'age_reference_date'
+export const AGE_REFERENCE_DATE_DEFAULT = '01/03'
 
-/** Converte o valor salvo em system_settings para inteiro válido (>= 0); sem config => 0 (sem limite). */
-export function normalizeMinAge(value: unknown): number {
-  const n =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string'
-        ? Number(value.trim().replace(',', '.'))
-        : NaN
-  if (!Number.isFinite(n) || n < 0) return FESTA_NATAL_MIN_AGE_DEFAULT
-  return Math.floor(n)
+/** Normaliza "d/m" ou "dd/mm" para "dd/mm"; inválido/ausente => default. */
+export function normalizeAgeReferenceDate(value: unknown): string {
+  if (typeof value !== 'string') return AGE_REFERENCE_DATE_DEFAULT
+  const m = value.trim().match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/)
+  if (!m) return AGE_REFERENCE_DATE_DEFAULT
+  const dd = Number(m[1])
+  const mm = Number(m[2])
+  if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return AGE_REFERENCE_DATE_DEFAULT
+  return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}`
+}
+
+/** true quando o texto digitado é um dd/mm válido (dia 1–31, mês 1–12). */
+export function isValidAgeReferenceDate(value: string): boolean {
+  const m = value.trim().match(/^(\d{1,2})\/(\d{1,2})$/)
+  if (!m) return false
+  const dd = Number(m[1])
+  const mm = Number(m[2])
+  return dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12
+}
+
+/** Converte o valor salvo em system_settings em { dd, mm }; inválido => { dd: 1, mm: 3 }. */
+export function parseAgeReferenceDate(value: unknown): { dd: number; mm: number } {
+  const normalized = normalizeAgeReferenceDate(value)
+  const [dd, mm] = normalized.split('/').map(Number)
+  return { dd, mm }
 }
 
 /**
- * true quando a criança está ABAIXO da idade mínima (referência 01/03 do ano
- * corrente). Sem restrição (minAge <= 0) ou sem data de nascimento, nunca bloqueia.
+ * ISENÇÃO POR IDADE (Festa de Natal): criança MATRICULADA cuja idade — calculada
+ * na data de referência configurada (dd/mm, default 01/03) — é MENOR que a
+ * "Idade Mín." da Sala A é novo demais para frequentar qualquer sala e fica
+ * ISENTA do critério de percentual de presença (elegível direto). Sem data de
+ * nascimento ou sem idade mínima configurada, NUNCA isenta (cai na regra do
+ * percentual, comportamento conservador).
  */
-export function isBelowMinAge(birthDate: string | undefined, minAge: number): boolean {
-  if (!minAge || minAge <= 0) return false // 0 = sem limite de idade
-  if (!birthDate) return false // sem data: não bloqueia (comportamento conservador)
-  const age = calculateAgeOnCutoffDate(birthDate)
-  return age < minAge
+export function isChildAgeExempt(
+  birthDate: string | undefined,
+  salaAMinAge: number,
+  refDD: number,
+  refMM: number,
+): boolean {
+  if (!salaAMinAge || salaAMinAge <= 0) return false
+  if (!birthDate) return false
+  const age = calculateAgeOnCutoffDate(birthDate, undefined, refMM - 1, refDD)
+  return age < salaAMinAge
 }

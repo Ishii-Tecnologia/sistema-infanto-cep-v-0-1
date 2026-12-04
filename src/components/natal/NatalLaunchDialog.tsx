@@ -17,17 +17,14 @@ import { natalEntregasService, formatNatalDateTime } from '@/services/natalEntre
 import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
-import { isChildEligible, ChildAttendancePct } from '@/services/natalEligibility'
-import { isBelowMinAge } from '@/services/natalAge'
+import { isChildEligible, ChildAttendancePct, isChildAgeExempt } from '@/services/natalEligibility'
 
 interface NatalLaunchDialogProps {
   family: Family
-  /** Crianças elegíveis (percentual >= mínimo E idade >= mínima) — a sacolinha é para elas. */
+  /** Crianças elegíveis (percentual >= mínimo OU isentas por idade) — a sacolinha é para elas. */
   eligibleChildren: Child[]
   /** Mínimo de presença configurado (para o rótulo de não elegíveis). */
   minPresencePct: number
-  /** Idade mínima configurada, em anos (0 = sem limite). */
-  minAge: number
   /** Percentuais por child_id (mesma fonte do diálogo da família). */
   pctByChild: Record<string, ChildAttendancePct>
   pctLoading: boolean
@@ -49,7 +46,6 @@ export function NatalLaunchDialog({
   family,
   eligibleChildren,
   minPresencePct,
-  minAge,
   pctByChild,
   pctLoading,
   onClose,
@@ -74,21 +70,11 @@ export function NatalLaunchDialog({
 
   const ineligibleChildren = (family.children || []).filter((c) => {
     const info = pctByChild[c.id]
-    return !isChildEligible(info?.pct, minPresencePct) || isBelowMinAge(c.birth_date, minAge)
+    return !isChildEligible(info?.pct, minPresencePct)
   })
 
   /** Rótulo do motivo pelo qual a criança está fora da lista de elegíveis. */
   const ineligibleLabel = (c: Child): string => {
-    if (isBelowMinAge(c.birth_date, minAge)) {
-      return (
-        c.name +
-        ' — idade abaixo da mínima (' +
-        minAge +
-        ' ano' +
-        (minAge > 1 ? 's' : '') +
-        ', ref. 01/03)'
-      )
-    }
     const info = pctByChild[c.id]
     return info
       ? c.name + ' — ' + info.pct + '% de presença — abaixo do mínimo'

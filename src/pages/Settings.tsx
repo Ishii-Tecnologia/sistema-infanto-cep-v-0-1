@@ -31,6 +31,12 @@ import { FestaNatalAccessSettings } from '@/components/natal/FestaNatalAccessSet
 
 import { useAcademic } from '@/contexts/AcademicContext'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
+import {
+  AGE_REFERENCE_DATE_DEFAULT,
+  AGE_REFERENCE_DATE_KEY,
+  isValidAgeReferenceDate,
+  normalizeAgeReferenceDate,
+} from '@/services/natalEligibility'
 
 export default function SettingsPage() {
   const { toast } = useToast()
@@ -117,6 +123,11 @@ export default function SettingsPage() {
   const [editingRooms, setEditingRooms] = useState(classrooms)
   const [savingRooms, setSavingRooms] = useState(false)
 
+  // Data de referência (dd/mm) para o cálculo das idades das salas
+  const [ageRefDate, setAgeRefDate] = useState<string>(AGE_REFERENCE_DATE_DEFAULT)
+  const [ageRefDirty, setAgeRefDirty] = useState(false)
+  const ageRefInvalid = ageRefDirty && !isValidAgeReferenceDate(ageRefDate)
+
   // Edição de Planos Pedagógicos por Sala
   const [editingPlans, setEditingPlans] = useState(pedagogicalPlans)
   const [savingPlans, setSavingPlans] = useState(false)
@@ -124,6 +135,21 @@ export default function SettingsPage() {
   useEffect(() => {
     setEditingRooms(classrooms)
   }, [classrooms])
+
+  useEffect(() => {
+    let active = true
+    settingsService
+      .getSetting(AGE_REFERENCE_DATE_KEY)
+      .then((value) => {
+        if (active) setAgeRefDate(normalizeAgeReferenceDate(value))
+      })
+      .catch(() => {
+        if (active) setAgeRefDate(AGE_REFERENCE_DATE_DEFAULT)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     setEditingPlans(pedagogicalPlans)
@@ -358,12 +384,31 @@ export default function SettingsPage() {
   }
 
   const handleSaveRooms = async () => {
+    if (ageRefDirty && !isValidAgeReferenceDate(ageRefDate)) {
+      toast({
+        title: 'Atenção',
+        description: 'Informe a data de referência no formato dd/mm (ex.: 01/03).',
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       setSavingRooms(true)
+      if (ageRefDirty) {
+        const normalized = normalizeAgeReferenceDate(ageRefDate)
+        await settingsService.updateSetting(
+          AGE_REFERENCE_DATE_KEY,
+          normalized,
+          'Data de referência (dd/mm) usada no cálculo das idades das salas e da isenção por idade da Festa de Natal',
+        )
+        setAgeRefDate(normalized)
+        setAgeRefDirty(false)
+      }
       await saveClassrooms(editingRooms)
       toast({
         title: 'Configurações de salas salvas!',
-        description: 'Os nomes e faixas etárias foram atualizados no Sistema Infanto-CEP.',
+        description:
+          'Os nomes, faixas etárias e a data de referência das idades foram atualizados.',
       })
     } catch (err: any) {
       toast({
@@ -837,6 +882,33 @@ export default function SettingsPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-3 space-y-1">
+                  <Label htmlFor="age-reference-date" className="text-[11px]">
+                    Data de referência das idades (dd/mm)
+                  </Label>
+                  <Input
+                    id="age-reference-date"
+                    inputMode="numeric"
+                    placeholder="01/03"
+                    value={ageRefDate}
+                    aria-invalid={ageRefInvalid}
+                    className={`w-28 ${ageRefInvalid ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                    onChange={(e) => {
+                      setAgeRefDate(e.target.value)
+                      setAgeRefDirty(true)
+                    }}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Define em que data as idades são calculadas (padrão 01/03). Também é a
+                    referência da isenção por idade da Festa de Natal.
+                  </p>
+                  {ageRefInvalid && (
+                    <p className="text-[11px] text-red-600">
+                      Formato inválido: use dd/mm (dia 1–31, mês 1–12).
+                    </p>
+                  )}
                 </div>
 
                 <Button
