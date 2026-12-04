@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { libraryService } from '@/services/library'
 import { auditLogService } from '@/services/auditLogs'
 import { childService } from '@/services/families'
@@ -7,12 +7,17 @@ import { formatDate } from '@/lib/academic'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
-import { getErrorMessage, isAuthExpiredError } from '@/lib/pocketbase/errors'
+import {
+  getErrorMessage,
+  getFriendlyDeleteErrorMessage,
+  isAuthExpiredError,
+} from '@/lib/pocketbase/errors'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Dialog,
@@ -47,6 +52,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { ImageCaptureInput } from '@/components/ImageCaptureInput'
 import DidacticLibrary from '@/components/didactic/DidacticLibrary'
+import { ImageLightbox } from '@/components/ImageLightbox'
 
 export default function LibraryPage() {
   const { toast } = useToast()
@@ -107,6 +113,19 @@ export default function LibraryPage() {
   const [loanOpen, setLoanOpen] = useState(false)
   const [selectedCopyId, setSelectedCopyId] = useState('')
   const [selectedChildId, setSelectedChildId] = useState('')
+
+  // Busca nos empréstimos ativos (título do livro ou nome da criança)
+  const [loanSearch, setLoanSearch] = useState('')
+
+  // Ampliação da capa do livro (ImageLightbox)
+  const [lightboxCover, setLightboxCover] = useState<{ src: string; title: string } | null>(null)
+
+  // Exclusão de livro (ficha) com confirmação
+  const [deleteBookTarget, setDeleteBookTarget] = useState<Book | null>(null)
+  const [deletingBook, setDeletingBook] = useState(false)
+
+  // Foco inicial no campo "Observações do Exemplar" ao abrir a ficha do exemplar
+  const copyNotesRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     loadLibraryData()
@@ -374,6 +393,43 @@ export default function LibraryPage() {
     }
   }
 
+  const handleConfirmDeleteBook = async () => {
+    if (!deleteBookTarget) return
+
+    if (!pb.authStore.isValid) {
+      checkAuthAndHandleExpired(new Error('Sessão expirada'))
+      return
+    }
+
+    const book = deleteBookTarget
+    try {
+      setDeletingBook(true)
+      await libraryService.deleteBook(book.id)
+
+      auditLogService.recordLog({
+        recordType: 'Livro',
+        recordIdentifier: book.title,
+        details: `Obra "${book.title}" removida do acervo.`,
+      })
+
+      toast({
+        title: 'Sistema Infanto-CEP',
+        description: `O livro "${book.title}" foi excluído do acervo.`,
+      })
+      setDeleteBookTarget(null)
+      loadLibraryData()
+    } catch (err: any) {
+      if (checkAuthAndHandleExpired(err)) return
+      toast({
+        title: 'Erro ao excluir livro',
+        description: getFriendlyDeleteErrorMessage(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setDeletingBook(false)
+    }
+  }
+
   const handleCreateBook = async () => {
     if (!bookForm.title.trim()) {
       toast({
@@ -498,6 +554,14 @@ export default function LibraryPage() {
   const activeLoans = loans.filter((l) => l.status === 'active')
   const overdueLoans = loans.filter((l) => l.status === 'overdue')
 
+  const normalizedLoanSearch = loanSearch.trim().toLowerCase()
+  const filteredActiveLoans = activeLoans.filter((l) => {
+    if (!normalizedLoanSearch) return true
+    const bookTitle = (l.expand?.copy_id?.expand?.book_id?.title || '').toLowerCase()
+    const childName = (l.expand?.child_id?.name || '').toLowerCase()
+    return bookTitle.includes(normalizedLoanSearch) || childName.includes(normalizedLoanSearch)
+  })
+
   return (
     <div className="space-y-6">
       {/* Abas de nível superior: Biblioteca Infantil (existente) x Biblioteca Didática (nova) */}
@@ -552,7 +616,7 @@ export default function LibraryPage() {
           <Tabs defaultValue="acervo" className="space-y-4">
             <TabsList className="grid grid-cols-3 max-w-md">
               <TabsTrigger value="acervo">Acervo ({books.length})</TabsTrigger>
-              <TabsTrigger value="ativos">Ativos ({activeLoans.length})</TabsTrigger>
+              <TabsTrigger value="ativos">Emprestados ({activeLoans.length})</TabsTrigger>
               <TabsTrigger value="atrasados" className="text-rose-600">
                 Atrasados ({overdueLoans.length})
               </TabsTrigger>
@@ -591,11 +655,20 @@ export default function LibraryPage() {
                           {/* Capa do Livro (se houver, com visual de lombada) */}
                           <div className="w-14 h-20 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-800 border shrink-0 flex items-center justify-center shadow-xs">
                             {book.cover_url ? (
-                              <img
-                                src={book.cover_url}
-                                alt={`Capa de ${book.title}`}
-                                className="w-full h-full object-cover"
-                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxCover({ src: book.cover_url, title: book.title })
+                                }
+                                aria-label={`Ampliar capa de ${book.title}`}
+                                className="w-full h-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                              >
+                                <img
+                                  src={book.cover_url}
+                                  alt={`Capa de ${book.title}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
                             ) : (
                               <div className="flex flex-col items-center justify-center p-1 text-slate-400 text-center">
                                 <BookOpen className="h-5 w-5 mb-0.5 opacity-40 text-indigo-500" />
@@ -625,7 +698,7 @@ export default function LibraryPage() {
                       </CardHeader>
 
                       <CardContent className="pt-3 space-y-3 text-xs flex-1">
-                        <p className="text-muted-foreground line-clamp-2">
+                        <p className="text-muted-foreground whitespace-pre-line break-words">
                           {book.description ||
                             'História evangélica com valores de amor e solidariedade.'}
                         </p>
@@ -715,6 +788,17 @@ export default function LibraryPage() {
                           >
                             Emprestar
                           </Button>
+
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDeleteBookTarget(book)}
+                            className="text-xs text-rose-600 hover:text-rose-700 h-7 px-2"
+                            title="Excluir este livro do acervo"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1" />
+                            Excluir
+                          </Button>
                         </div>
                       </div>
                     </Card>
@@ -725,8 +809,23 @@ export default function LibraryPage() {
 
             {/* ABA 2: EMPRÉSTIMOS ATIVOS */}
             <TabsContent value="ativos" className="space-y-3">
+              <Card>
+                <CardContent className="p-4">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Buscar por nome do livro ou da criança..."
+                      aria-label="Buscar empréstimos por nome do livro ou da criança"
+                      value={loanSearch}
+                      onChange={(e) => setLoanSearch(e.target.value)}
+                      className="pl-9"
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {activeLoans.map((loan) => (
+                {filteredActiveLoans.map((loan) => (
                   <Card key={loan.id} className="p-4 space-y-2 text-xs">
                     <div className="flex items-start justify-between">
                       <div>
@@ -769,9 +868,11 @@ export default function LibraryPage() {
                   </Card>
                 ))}
 
-                {activeLoans.length === 0 && (
+                {filteredActiveLoans.length === 0 && (
                   <div className="col-span-full py-12 text-center text-muted-foreground text-xs">
-                    Nenhum empréstimo ativo no momento.
+                    {normalizedLoanSearch
+                      ? 'Nenhum empréstimo encontrado para esta busca.'
+                      : 'Nenhum empréstimo ativo no momento.'}
                   </div>
                 )}
               </div>
@@ -997,7 +1098,7 @@ export default function LibraryPage() {
 
                 <div className="space-y-1">
                   <Label htmlFor="book_description">Breve Sinopse</Label>
-                  <Input
+                  <Textarea
                     id="book_description"
                     name="book_description_field_no_ac"
                     autoComplete="off"
@@ -1005,6 +1106,7 @@ export default function LibraryPage() {
                     placeholder="Descrição dos temas abordados..."
                     value={bookForm.description}
                     onChange={(e) => setBookForm({ ...bookForm, description: e.target.value })}
+                    className="min-h-20"
                   />
                 </div>
 
@@ -1045,6 +1147,14 @@ export default function LibraryPage() {
           {/* Modal: Editar Exemplar (Código, Estado, Status, Notas) */}
           <Dialog open={copyEditOpen} onOpenChange={setCopyEditOpen}>
             <DialogContent
+              onOpenAutoFocus={(e) => {
+                e.preventDefault()
+                const el = copyNotesRef.current
+                if (el) {
+                  el.focus()
+                  el.setSelectionRange(el.value.length, el.value.length)
+                }
+              }}
               onInteractOutside={(e) => e.preventDefault()}
               onEscapeKeyDown={(e) => e.preventDefault()}
             >
@@ -1106,6 +1216,7 @@ export default function LibraryPage() {
                 <div className="space-y-1">
                   <Label>Observações do Exemplar</Label>
                   <Input
+                    ref={copyNotesRef}
                     placeholder="Ex: capa amassada, página 12 rasgada..."
                     value={copyForm.notes}
                     onChange={(e) => setCopyForm({ ...copyForm, notes: e.target.value })}
@@ -1263,6 +1374,69 @@ export default function LibraryPage() {
                   className="bg-rose-600 hover:bg-rose-700 text-white"
                 >
                   {deletingCopy ? 'Excluindo...' : 'Sim, Excluir Exemplar'}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* Ampliação da capa do livro */}
+          <ImageLightbox
+            src={lightboxCover?.src ?? null}
+            alt={lightboxCover ? `Capa de ${lightboxCover.title}` : undefined}
+            title={lightboxCover?.title}
+            onClose={() => setLightboxCover(null)}
+          />
+
+          {/* Modal: Confirmação de Exclusão de Livro */}
+          <Dialog
+            open={!!deleteBookTarget}
+            onOpenChange={(open) => {
+              if (!deletingBook && !open) setDeleteBookTarget(null)
+            }}
+          >
+            <DialogContent
+              className="max-w-md"
+              onInteractOutside={(e) => e.preventDefault()}
+              onEscapeKeyDown={(e) => e.preventDefault()}
+            >
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-rose-600">
+                  <AlertTriangle className="h-5 w-5 shrink-0" />
+                  Excluir Livro do Acervo
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Você está prestes a excluir o livro <strong>
+                    {deleteBookTarget?.title}
+                  </strong> do
+                  acervo da biblioteca infantil.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="py-2 text-xs text-slate-700 dark:text-slate-300">
+                <p className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-rose-800 dark:text-rose-300 font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Esta ação é irreversível. Deseja realmente confirmar a exclusão?
+                </p>
+              </div>
+
+              <DialogFooter className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDeleteBookTarget(null)}
+                  disabled={deletingBook}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleConfirmDeleteBook}
+                  disabled={deletingBook}
+                  className="bg-rose-600 hover:bg-rose-700 text-white"
+                >
+                  {deletingBook ? 'Excluindo...' : 'Sim, Excluir Livro'}
                 </Button>
               </DialogFooter>
             </DialogContent>
