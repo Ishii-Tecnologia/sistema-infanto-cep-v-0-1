@@ -28,6 +28,7 @@ import { KeyRound, UserPlus, BookOpen, Coins, Trash2, AlertTriangle, Sliders } f
 import { useToast } from '@/hooks/use-toast'
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { FestaNatalAccessSettings } from '@/components/natal/FestaNatalAccessSettings'
+import BookLoanPurgeSection from '@/components/settings/BookLoanPurgeSection'
 
 import { useAcademic } from '@/contexts/AcademicContext'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
@@ -660,6 +661,8 @@ export default function SettingsPage() {
 
         {/* ABA 2: REGRAS E PARÂMETROS */}
         <TabsContent value="parametros" className="space-y-4">
+          {currentUser?.role === 'admin' && <BookLoanPurgeSection />}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Acesso à Festa de Natal (lançamento das sacolinhas) */}
             <div className="md:col-span-2">

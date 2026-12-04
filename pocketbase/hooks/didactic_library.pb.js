@@ -183,7 +183,7 @@ onRecordUpdate((e) => {
     loanRec.set('request_id', rec.id)
     loanRec.set('book_id', book.id)
     loanRec.set('requester', rec.getString('requester'))
-    loanRec.set('quantity', qty)
+    loanRec.set('quantity', quantity)
     loanRec.set('loan_date', now.toISOString())
     loanRec.set('due_date', due.toISOString())
     loanRec.set('status', 'ativo')
