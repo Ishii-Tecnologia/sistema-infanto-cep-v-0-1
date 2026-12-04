@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Gift, Eye, Search, Users, Baby } from 'lucide-react'
+import { Gift, Eye, Search, Users, Baby, RefreshCw } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { familyService } from '@/services/families'
 import { natalEntregasService } from '@/services/natalEntregas'
 import { Family } from '@/types'
@@ -13,6 +14,7 @@ import { VoiceTextInput } from '@/components/VoiceTextInput'
 import { NatalFamilyDialog } from '@/components/natal/NatalFamilyDialog'
 import natalTreeImg from '@/assets/image-80489.png'
 import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
+import { NatalPctProvider, useNatalPct } from '@/contexts/NatalPctContext'
 
 /**
  * Festa de Natal: a busca de famílias fica direto na página — sem etapa
@@ -20,8 +22,14 @@ import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
  * volta para a busca. TODOS os usuários veem a lista (somente leitura); o
  * LANÇAMENTO da sacolinha fica restrito aos papéis autorizados nas
  * Configurações (admin sempre liberado) — ver useFestaNatalAccess.
+ *
+ * v0.0.235: a página é envolvida em NatalPctProvider, que busca os percentuais
+ * de presença UMA vez (cache em memória enquanto a página vive) — o modal da
+ * família consome o mapa pronto, sem buscas por abertura (regra de cálculo
+ * intacta: services/natalPctLocal.ts). Um botão "Atualizar" refaz a busca
+ * (presenças novas lançadas durante o dia aparecem sem sair da página).
  */
-export default function FestaNatalPage() {
+function FestaNatalPageInner() {
   const { toast } = useToast()
   const [families, setFamilies] = useState<Family[]>([])
   const [loading, setLoading] = useState(true)
@@ -30,6 +38,10 @@ export default function FestaNatalPage() {
   /** IDs das famílias que já têm pelo menos um lançamento realizado (selo "Ok"). */
   const [entregaFamilyIds, setEntregaFamilyIds] = useState<Set<string>>(new Set())
   const { allowed: canLaunch, loading: accessLoading } = useFestaNatalAccess()
+  // Cache dos percentuais de presença (buscado UMA vez no mount, refrescável
+  // pelo botão "Atualizar"). O modal da família apenas o consome — sem novas
+  // requisições por abertura (v0.0.235).
+  const { refresh, refreshing } = useNatalPct()
 
   const loadFamilies = async () => {
     setLoading(true)
@@ -108,6 +120,21 @@ export default function FestaNatalPage() {
             </p>
           )}
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={refresh}
+          disabled={refreshing}
+          title="Recarregar os percentuais de presença do ano letivo ativo"
+          className="self-start shrink-0"
+        >
+          <RefreshCw
+            className={`h-4 w-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          {refreshing ? 'Atualizando...' : 'Atualizar'}
+        </Button>
         {/* Mesmo padrão de voz dos campos de Famílias: VoiceTextInput
             (useVoiceInput + VoiceMicButton, dedup v0.0.113). O modo 'replace'
             troca o texto da busca pelo enunciado ditado. */}
@@ -200,5 +227,18 @@ export default function FestaNatalPage() {
         canLaunch={!accessLoading && canLaunch}
       />
     </div>
+  )
+}
+
+/**
+ * Página pronta: o provider fica FORA do conteúdo e carrega os percentuais em
+ * paralelo ao carregamento das famílias — quando o usuário abre a primeira
+ * ficha, o mapa já está quase sempre pronto (sem espera visível).
+ */
+export default function FestaNatalPage() {
+  return (
+    <NatalPctProvider>
+      <FestaNatalPageInner />
+    </NatalPctProvider>
   )
 }

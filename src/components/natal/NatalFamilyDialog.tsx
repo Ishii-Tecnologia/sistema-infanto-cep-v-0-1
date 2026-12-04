@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Eye, Gift, Phone, Trash2, Percent, Baby, Sparkles } from 'lucide-react'
+import { Eye, Gift, Phone, Trash2, Percent, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,21 +19,10 @@ import { natalEntregasService, formatNatalDateTime, NatalEntrega } from '@/servi
 import { photoDisplayUrl } from '@/services/photos'
 import { ImageLightbox } from '@/components/ImageLightbox'
 import { NatalLaunchDialog } from '@/components/natal/NatalLaunchDialog'
-import {
-  isChildEligible,
-  ChildAttendancePct,
-  isChildAgeExempt,
-  parseAgeReferenceDate,
-  AGE_REFERENCE_DATE_DEFAULT,
-  AGE_REFERENCE_DATE_KEY,
-  FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT,
-  FESTA_NATAL_MIN_PRESENCE_PCT_KEY,
-  normalizeMinPresencePct,
-} from '@/services/natalEligibility'
-import { fetchNatalAttendancePctLocal } from '@/services/natalPctLocal'
+import { isChildEligible, isChildAgeExempt } from '@/services/natalEligibility'
 import { ageLabelFromBirthDate } from '@/services/natalAge'
-import { settingsService } from '@/services/settings'
 import { useAcademic } from '@/contexts/AcademicContext'
+import { useNatalPct } from '@/contexts/NatalPctContext'
 
 interface NatalFamilyDialogProps {
   family: Family | null
@@ -54,10 +43,12 @@ interface NatalFamilyDialogProps {
  * referência configurada — menor que a Idade Mín. da Sala A) OU percentual de
  * presença no ano letivo ATIVO >= o mínimo configurado em system_settings
  * (festa_natal_min_presence_pct, default 70%). O percentual é calculado NO
- * PRÓPRIO FRONTEND (services/natalPctLocal.ts) a partir de lessons e
- * attendances — a rota do servidor /ceps/natal-attendance-pct deixou de ser a
- * fonte (produção executava versão antiga do hook mesmo após publish). O
- * percentual só é critério para quem NÃO é isento por idade.
+ * PRÓPRIO FRONTEND (services/natalPctLocal.ts) e consumido do CACHE DA PÁGINA
+ * (contexts/NatalPctContext.tsx) — buscado uma única vez ao entrar em
+ * /festa-natal, sem requisições por abertura de ficha (v0.0.235; a regra
+ * v0.0.229 de recarregar dados ao abrir o diálogo é cumprida pelo refetch no
+ * mount da página). O percentual só é critério para quem NÃO é isento por
+ * idade.
  * Crianças não elegíveis aparecem com selo "X% de presença — abaixo do mínimo"
  * e o NatalLaunchDialog recebe apenas as elegíveis.
  *
@@ -78,16 +69,10 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   } | null>(null)
   const [entregaToDelete, setEntregaToDelete] = useState<NatalEntrega | null>(null)
   const [deleting, setDeleting] = useState(false)
-  /** Percentuais de presença do ano ativo (child_id -> dados), calculados no frontend. */
-  const [pctByChild, setPctByChild] = useState<Record<string, ChildAttendancePct>>({})
-  /** Mínimo configurado em Configurações (default 70). */
-  const [minPct, setMinPct] = useState<number>(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT)
-  /** Data de referência (dd/mm) para o cálculo das idades. */
-  const [ageRef, setAgeRef] = useState<{ dd: number; mm: number }>(() =>
-    parseAgeReferenceDate(AGE_REFERENCE_DATE_DEFAULT),
-  )
-  const [pctLoading, setPctLoading] = useState(false)
   const { hasRole } = useAuth()
+  // Cache da página /festa-natal (buscado UMA vez no mount da página) —
+  // substitui o fetch + settings recarregados por abertura (v0.0.229/0.234).
+  const { pctByChild, minPct, ageRef, loading: pctLoading } = useNatalPct()
   // Idade Mín. da Sala A — faixas etárias configuradas em Configurações
   // (card "Configuração de Salas e Faixas Etárias"). Derivado (não estado):
   // acompanha a configuração sem precisar de sincronização.
@@ -138,47 +123,15 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [familyId])
 
-  // Percentuais + mínimo configurado: recarregados SEMPRE que o diálogo ABRE
-  // (familyId passa a não-null). Os dados de presença mudam com o tempo —
-  // carregar só no mount da página deixava a ficha presa a um resultado antigo
-  // (ou vazio, se a única busca do mount falhasse), exibindo "Sem registro de
-  // presença" para criança com chamadas lançadas. Em caso de falha, mantém os
-  // dados anteriores (nunca zera silenciosamente) e avisa o usuário. O cálculo
-  // é feito aqui no navegador (natalPctLocal) — sem depender do hook do
-  // servidor (que em produção rodava uma versão antiga mesmo após publish).
-  useEffect(() => {
-    if (!familyId) return
-    let active = true
-    setPctLoading(true)
-    Promise.all([
-      fetchNatalAttendancePctLocal(),
-      settingsService.getSetting(FESTA_NATAL_MIN_PRESENCE_PCT_KEY).catch(() => null),
-      settingsService.getSetting(AGE_REFERENCE_DATE_KEY).catch(() => null),
-    ])
-      .then(([pctRes, minPctRaw, ageRefRaw]) => {
-        if (!active) return
-        if (pctRes) setPctByChild(pctRes.children || {})
-        setMinPct(normalizeMinPresencePct(minPctRaw))
-        setAgeRef(parseAgeReferenceDate(ageRefRaw))
-      })
-      .catch((err) => {
-        console.warn('natal-pct-local: falha ao carregar percentuais', err)
-        if (active) {
-          toast({
-            title: 'Sistema Infanto-CEP',
-            description:
-              'Não foi possível carregar o percentual de presença. Feche e reabra a ficha para tentar novamente.',
-            variant: 'destructive',
-          })
-        }
-      })
-      .finally(() => {
-        if (active) setPctLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [familyId])
+  /**
+   * Percentuais + mínimo + data de referência vêm do CACHE DA PÁGINA
+   * (contexts/NatalPctContext.tsx), buscado UMA vez no mount de /festa-natal —
+   * v0.0.235. A regra v0.0.229 (recarregar dados ao abrir o diálogo) continua
+   * cumprida: o provider refaz a busca completa no mount da página, e o botão
+   * "Atualizar" da página permite refrescar sem sair dela. Em caso de falha no
+   * primeiro carregamento, o cache preserva o estado de erro e a página avisa;
+   * os dados anteriores nunca são zerados silenciosamente.
+   */
 
   /** Abre o lightbox com a foto do responsável/criança (arquivo novo ou Base64 legado). */
   const openPhotoLightbox = (person: Guardian | Child, relationshipOrSala?: string) => {

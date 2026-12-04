@@ -28,6 +28,28 @@ import { ChildAttendancePct, NatalAttendancePctResponse } from '@/services/natal
  *     o selo neutro "Sem registro de presença").
  */
 
+/** Tamanho do lote de lesson_ids por filtro OR (PocketBase não indexa OR grande). */
+const ATTENDANCE_BATCH_SIZE = 30
+
+/**
+ * Baixa attendances de um conjunto de lesson_ids em lotes de filtros OR
+ * (lesson_id = "a" || lesson_id = "b" || ...), paginando cada lote até
+ * esgotar. Aspas duplas: ids não contêm aspas, mas o filtro é string.
+ */
+async function fetchAttendancesByLessons(lessonIds: string[]): Promise<Attendance[]> {
+  const all: Attendance[] = []
+  for (let i = 0; i < lessonIds.length; i += ATTENDANCE_BATCH_SIZE) {
+    const batch = lessonIds.slice(i, i + ATTENDANCE_BATCH_SIZE)
+    const filter = batch.map((id) => `lesson_id = "${id}"`).join(' || ')
+    const items = await pb.collection('attendances').getFullList<Attendance>({
+      filter,
+      requestKey: null,
+    })
+    all.push(...items)
+  }
+  return all
+}
+
 /** Maior `ano` cadastrado em ano_letivo (último fallback do hook). */
 async function getLatestAno(): Promise<number> {
   const all = await pb.collection('ano_letivo').getList(1, 1, {
@@ -60,8 +82,14 @@ export async function getActiveNatalYear(): Promise<number> {
 /**
  * Busca lessons e attendances do ano ativo e devolve o mapa child_id ->
  * percentuais (mesma chave child_id usada pelo pctByChild do
- * NatalFamilyDialog/NatalLaunchDialog). Chamado toda vez que o diálogo da
- * família abre.
+ * NatalFamilyDialog/NatalLaunchDialog).
+ *
+ * Otimização v0.0.235: as presenças são baixadas JÁ FILTRADAS pelas aulas do
+ * ano ativo (grupos de 30 lesson_ids por filtro OR — PocketBase não indexa
+ * consultas OR muito grandes), em vez de baixar a tabela inteira. O resultado
+ * é idêntico: attendances só entram no cálculo se lesson_id pertencer às
+ * aulas do ano. Consumido pelo cache da página (contexts/NatalPctContext.tsx),
+ * que busca UMA VEZ ao montar /festa-natal.
  */
 export async function fetchNatalAttendancePctLocal(): Promise<NatalAttendancePctResponse> {
   const year = await getActiveNatalYear()
@@ -74,12 +102,13 @@ export async function fetchNatalAttendancePctLocal(): Promise<NatalAttendancePct
     requestKey: null,
   })
 
+  const lessonIds = lessons.map((lesson) => lesson.id)
   const lessonExists: Record<string, boolean> = {}
-  for (const lesson of lessons) lessonExists[lesson.id] = true
+  for (const id of lessonIds) lessonExists[id] = true
 
-  const attendances = await pb.collection('attendances').getFullList<Attendance>({
-    requestKey: null,
-  })
+  // Presenças das aulas do ano ativo, em lotes de 30 lesson_ids (OR) — nunca
+  // a tabela inteira (o ano anterior ficaria na resposta).
+  const attendances = lessonIds.length ? await fetchAttendancesByLessons(lessonIds) : []
 
   // childId -> Set de lesson_ids COM chamada lançada p/ ela
   const childLessons: Record<string, Record<string, boolean>> = {}
