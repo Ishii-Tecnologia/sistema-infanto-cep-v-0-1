@@ -403,14 +403,35 @@ export default function LibraryPage() {
     )
   }
 
+  // Qualquer empréstimo no histórico do livro (ativo, atrasado ou já devolvido).
+  // O livro não pode ser excluído quando existe esse histórico: os registros de
+  // empréstimo precisam ser preservados.
+  const bookHasAnyLoan = (bookId: string): boolean => {
+    const book = books.find((b) => b.id === bookId)
+    const copyIds = new Set((book?.copies || []).map((c) => c.id))
+    return loans.some((l) => copyIds.has(l.copy_id))
+  }
+
   const BOOK_ACTIVE_LOAN_BLOCK_MESSAGE = (title: string) =>
     `O livro "${title}" não pode ser excluído enquanto houver empréstimo ativo. Registre a devolução do exemplar antes de excluir a obra do acervo.`
+
+  const BOOK_LOAN_HISTORY_BLOCK_MESSAGE = (title: string) =>
+    `O livro "${title}" não pode ser excluído porque possui histórico de empréstimos. ` +
+    'Os registros de empréstimo (mesmo os já devolvidos) precisam ser preservados para manter o histórico da biblioteca.'
 
   const handleRequestDeleteBook = (book: Book) => {
     if (bookHasActiveLoan(book.id)) {
       toast({
         title: 'Exclusão não permitida',
         description: BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title),
+        variant: 'destructive',
+      })
+      return
+    }
+    if (bookHasAnyLoan(book.id)) {
+      toast({
+        title: 'Exclusão não permitida',
+        description: BOOK_LOAN_HISTORY_BLOCK_MESSAGE(book.title),
         variant: 'destructive',
       })
       return
@@ -438,6 +459,15 @@ export default function LibraryPage() {
       setDeleteBookTarget(null)
       return
     }
+    if (bookHasAnyLoan(book.id)) {
+      toast({
+        title: 'Exclusão não permitida',
+        description: BOOK_LOAN_HISTORY_BLOCK_MESSAGE(book.title),
+        variant: 'destructive',
+      })
+      setDeleteBookTarget(null)
+      return
+    }
 
     try {
       setDeletingBook(true)
@@ -457,11 +487,22 @@ export default function LibraryPage() {
       loadLibraryData()
     } catch (err: any) {
       if (checkAuthAndHandleExpired(err)) return
+      const blockMessage = bookHasActiveLoan(book.id)
+        ? BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title)
+        : bookHasAnyLoan(book.id)
+          ? BOOK_LOAN_HISTORY_BLOCK_MESSAGE(book.title)
+          : null
+      const technicalMessage = getErrorMessage(err)
+      const isRelationError =
+        typeof technicalMessage === 'string' &&
+        technicalMessage.toLowerCase().includes('required relation reference')
       toast({
         title: 'Erro ao excluir livro',
-        description: bookHasActiveLoan(book.id)
-          ? BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title)
-          : getFriendlyDeleteErrorMessage(err),
+        description:
+          blockMessage ||
+          (isRelationError
+            ? `O livro "${book.title}" não pode ser excluído porque possui registros vinculados (exemplares ou empréstimos) no acervo.`
+            : getFriendlyDeleteErrorMessage(err)),
         variant: 'destructive',
       })
     } finally {

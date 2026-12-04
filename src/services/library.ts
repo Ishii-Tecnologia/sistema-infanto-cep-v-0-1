@@ -1,6 +1,21 @@
 import pb from '@/lib/pocketbase/client'
 import { Book, BookCopy, BookLoan, LoanStatus } from '@/types'
 
+/**
+ * Erro lançado quando o livro possui QUALQUER empréstimo no histórico (ativo,
+ * atrasado ou já devolvido). A mensagem já vem pronta em português para exibição
+ * direta na tela, no mesmo padrão do bloqueio de empréstimo ativo.
+ */
+export class BookLoanHistoryError extends Error {
+  constructor(bookTitle: string) {
+    super(
+      `O livro "${bookTitle}" não pode ser excluído porque possui histórico de empréstimos. ` +
+        'Os registros de empréstimo (mesmo os já devolvidos) precisam ser preservados para manter o histórico da biblioteca.',
+    )
+    this.name = 'BookLoanHistoryError'
+  }
+}
+
 export const libraryService = {
   async getAllBooks(): Promise<Book[]> {
     const books = await pb.collection('books').getFullList<Book>({
@@ -239,7 +254,45 @@ export const libraryService = {
     return true
   },
 
+  /**
+   * Exclui o livro do acervo quando não há nenhum empréstimo vinculado.
+   *
+   * 1. Se existe QUALQUER empréstimo no histórico (ativo, atrasado ou devolvido)
+   *    para qualquer exemplar do livro, bloqueia com BookLoanHistoryError
+   *    (mensagem amigável) — os registros de empréstimo são preservados.
+   * 2. Caso contrário, apaga o livro: os exemplares são removidos em cascata
+   *    pela relação book_copies.book_id (migração 0035), sem tocar em dados de
+   *    empréstimo (que não existem neste ponto).
+   */
   async deleteBook(id: string): Promise<boolean> {
+    // Busca o título uma única vez para mensagens de bloqueio amigáveis
+    let title = ''
+    try {
+      const book = await pb.collection('books').getOne<Book>(id)
+      title = book.title || ''
+    } catch (_) {
+      // Livro já removido (clique duplicado): nada a fazer
+      return true
+    }
+
+    // Empréstimos vinculados a qualquer exemplar do livro (qualquer status)
+    const copies = await pb.collection('book_copies').getFullList<BookCopy>({
+      filter: `book_id = "${id}"`,
+      fields: 'id',
+    })
+
+    if (copies.length > 0) {
+      const loansFilter = copies.map((c) => `copy_id = "${c.id}"`).join(' || ')
+      const relatedLoans = await pb.collection('book_loans').getFullList<BookLoan>({
+        filter: loansFilter,
+        fields: 'id',
+      })
+      if (relatedLoans.length > 0) {
+        throw new BookLoanHistoryError(title)
+      }
+    }
+
+    // Sem empréstimos: a cascata da migração 0035 remove os exemplares junto
     await pb.collection('books').delete(id)
     return true
   },
