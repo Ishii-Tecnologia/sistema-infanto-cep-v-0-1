@@ -79,12 +79,14 @@ routerAdd(
     const childLessons = {} // childId -> { lessonId -> true }
     const childPresent = {} // childId -> { lessonId -> true }
 
+    let scanned = 0
     let offset = 0
     for (;;) {
       // Sort determinístico: sem ele a ordem entre páginas é indefinida e a
       // paginação pode pular/repetir registros.
       const recs = app.findRecordsByFilter('attendances', '', 'id', pageSize, offset)
       if (recs.length === 0) break
+      scanned += recs.length
       for (const rec of recs) {
         const lessonId = rec.getString('lesson_id')
         if (!lessonId || !lessonExists[lessonId]) continue // aula de outro ano
@@ -128,10 +130,19 @@ routerAdd(
         ' aulas=' +
         Object.keys(lessonExists).length +
         ' children=' +
-        Object.keys(children).length,
+        Object.keys(children).length +
+        ' registros=' +
+        scanned,
     )
 
-    return e.json(200, { year: year, children: children })
+    return e.json(200, {
+      year: year,
+      children: children,
+      // Carimbo de geração: permite confirmar no cliente que a resposta veio da
+      // versão ATUAL do hook (deploy antigo responde sem este campo).
+      generated_at: new Date().toISOString(),
+      registros_varridos: scanned,
+    })
   },
   $apis.requireAuth('users'),
 )
