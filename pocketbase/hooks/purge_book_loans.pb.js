@@ -11,12 +11,23 @@
 //   - Grava um registro de auditoria em logs_exclusao com a contagem removida.
 //
 // GET /backend/v1/infanto-cep/expurgo-movimentacoes
-//   body: { monthsOld: number }  (mesma validação; retorna contagem SEM apagar)
+//   query: { monthsOld: number }  (mesma validação; retorna contagem SEM apagar)
 //
 // Empréstimos ativos/atrasados NUNCA são tocados, qualquer que seja a idade.
 //
-// NOTA: a JSVM executa cada callback em um pool separado — TODA a lógica fica
+// NOTA 1: a JSVM executa cada callback em um pool separado — TODA a lógica fica
 // inline dentro dos callbacks (sem funções/constantes de nível superior).
+//
+// NOTA 2: a JSVM do PocketBase v0.36 NÃO aceita objeto de opções/params em
+// findRecordsByFilter/countRecords — o parâmetro bindado vem como [object
+// Object] e falha com "could not convert ... to dbx.Expression". Os filtros
+// são montados por INTERPOLAÇÃO DIRETA (o valor do corte é gerado aqui no
+// servidor via toISOString(), nunca vem do cliente, e é uma data ISO — não há
+// risco de injeção).
+//
+// NOTA 3: a deleção processa em LOTES de 100 (offset 0, re-consulta após cada
+// lote) — nunca mais de 100 registros em memória, mesmo padrão do expurgo de
+// logs (audit_deletion.pb.js).
 
 routerAdd('POST', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
   const authRecord = e.auth
@@ -36,54 +47,63 @@ routerAdd('POST', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
   cutoff.setMonth(cutoff.getMonth() - monthsOld)
   const cutoffIso = cutoff.toISOString()
 
-  // --- Biblioteca Infantil: devolvidos antes da data de corte ---
-  let bookLoansToDelete = []
-  try {
-    bookLoansToDelete = e.app.findRecordsByFilter(
-      'book_loans',
-      'status = "returned" && return_date != "" && return_date < {:cutoff}',
-      '-return_date',
-      10000,
-      0,
-      { cutoff: cutoffIso },
-    )
-  } catch (err) {
-    console.error('Falha ao listar book_loans para expurgo:', err)
-  }
-
-  // --- Biblioteca Didática: devolvidos antes da data de corte ---
-  let didacticLoansToDelete = []
-  try {
-    didacticLoansToDelete = e.app.findRecordsByFilter(
-      'didactic_loans',
-      'status = "devolvido" && return_date != "" && return_date < {:cutoff}',
-      '-return_date',
-      10000,
-      0,
-      { cutoff: cutoffIso },
-    )
-  } catch (err) {
-    console.error('Falha ao listar didactic_loans para expurgo:', err)
-  }
-
+  // --- Biblioteca Infantil e Didática: devolvidos antes da data de corte ---
+  // Lotes de 100: busca, apaga o lote, re-busca (offset 0) até não sobrar nada.
+  const BATCH_SIZE = 100
   let purgedBookLoans = 0
-  for (const rec of bookLoansToDelete) {
+  for (;;) {
+    let batch = []
     try {
-      e.app.delete(rec)
-      purgedBookLoans++
+      batch = e.app.findRecordsByFilter(
+        'book_loans',
+        'status = "returned" && return_date != "" && return_date < "' + cutoffIso + '"',
+        '-return_date',
+        BATCH_SIZE,
+        0,
+      )
     } catch (err) {
-      console.error('Falha ao expurgar book_loan ' + rec.id + ':', err)
+      console.error('Falha ao listar book_loans para expurgo:', err)
+      break
     }
+    if (!batch.length) break
+
+    for (const rec of batch) {
+      try {
+        e.app.delete(rec)
+        purgedBookLoans++
+      } catch (err) {
+        console.error('Falha ao expurgar book_loan ' + rec.id + ':', err)
+      }
+    }
+    if (batch.length < BATCH_SIZE) break
   }
 
   let purgedDidacticLoans = 0
-  for (const rec of didacticLoansToDelete) {
+  for (;;) {
+    let batch = []
     try {
-      e.app.delete(rec)
-      purgedDidacticLoans++
+      batch = e.app.findRecordsByFilter(
+        'didactic_loans',
+        'status = "devolvido" && return_date != "" && return_date < "' + cutoffIso + '"',
+        '-return_date',
+        BATCH_SIZE,
+        0,
+      )
     } catch (err) {
-      console.error('Falha ao expurgar didactic_loan ' + rec.id + ':', err)
+      console.error('Falha ao listar didactic_loans para expurgo:', err)
+      break
     }
+    if (!batch.length) break
+
+    for (const rec of batch) {
+      try {
+        e.app.delete(rec)
+        purgedDidacticLoans++
+      } catch (err) {
+        console.error('Falha ao expurgar didactic_loan ' + rec.id + ':', err)
+      }
+    }
+    if (batch.length < BATCH_SIZE) break
   }
 
   // Log de auditoria do expurgo
@@ -151,14 +171,13 @@ routerAdd('GET', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
   cutoff.setMonth(cutoff.getMonth() - monthsOld)
   const cutoffIso = cutoff.toISOString()
 
+  // countRecords na JSVM aceita apenas (collection, filterString) — sem
+  // objeto de opções/params (gerava "could not convert ... to dbx.Expression").
   let bookCount = 0
   try {
     bookCount = e.app.countRecords(
       'book_loans',
-      {
-        filter: 'status = "returned" && return_date != "" && return_date < {:cutoff}',
-      },
-      { cutoff: cutoffIso },
+      'status = "returned" && return_date != "" && return_date < "' + cutoffIso + '"',
     )
   } catch (err) {
     console.error('Falha ao contar book_loans para expurgo:', err)
@@ -168,10 +187,7 @@ routerAdd('GET', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
   try {
     didacticCount = e.app.countRecords(
       'didactic_loans',
-      {
-        filter: 'status = "devolvido" && return_date != "" && return_date < {:cutoff}',
-      },
-      { cutoff: cutoffIso },
+      'status = "devolvido" && return_date != "" && return_date < "' + cutoffIso + '"',
     )
   } catch (err) {
     console.error('Falha ao contar didactic_loans para expurgo:', err)
