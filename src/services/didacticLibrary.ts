@@ -47,6 +47,28 @@ export const didacticLibraryService = {
   },
 
   async deleteBook(id: string): Promise<void> {
+    // Antes de excluir livro didático: desvincula book_id de empréstimos já devolvidos
+    // preservando o histórico permanente com snapshots
+    try {
+      const book = await pb.collection('didactic_books').getOne<DidacticBook>(id)
+      const loans = await pb.collection('didactic_loans').getFullList<DidacticLoan>({
+        filter: `book_id = "${id}"`,
+      })
+      const active = loans.filter((l) => l.status === 'ativo')
+      if (active.length > 0) {
+        throw new Error('Não é possível excluir livro com empréstimos ativos pendentes.')
+      }
+      for (const loan of loans) {
+        const patch: Record<string, any> = { book_id: null }
+        if (!loan.book_title && book.title) patch.book_title = book.title
+        if (!loan.book_author && book.author) patch.book_author = book.author
+        await pb.collection('didactic_loans').update(loan.id, patch)
+      }
+    } catch (err: any) {
+      if (err.message?.includes('ativos')) throw err
+      console.warn('Aviso ao preparar exclusão de livro didático:', err)
+    }
+
     await pb.collection('didactic_books').delete(id)
   },
 

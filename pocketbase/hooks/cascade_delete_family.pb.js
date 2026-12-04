@@ -33,14 +33,9 @@ onRecordBeforeDelete((e) => {
     const childId = childRec.id
     const childName = childRec.getString('name') || childId
 
+    // NOTA: book_loans NÃO é mais excluído na remoção da criança/família
+    // (registro permanente do histórico de empréstimos, com snapshot dos dados).
     const alvos = [
-      {
-        collection: 'book_loans',
-        filter: `child_id = "${childId}"`,
-        type: 'Empréstimo',
-        identifier: (rec) => `Empréstimo #${rec.id}`,
-        details: (rec) => `Status: ${rec.getString('status')}`,
-      },
       {
         collection: 'attendances',
         filter: `child_id = "${childId}"`,

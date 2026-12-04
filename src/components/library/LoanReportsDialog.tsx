@@ -58,25 +58,37 @@ export default function LoanReportsDialog({
 
   const childById = useMemo(() => new Map(children.map((c) => [c.id, c])), [children])
 
-  // Empréstimos resolvidos: livro, criança e sala resolvidos em memória.
+  // Empréstimos resolvidos: livro, criança e sala resolvidos em memória ou via snapshot permanente.
   const resolved = useMemo(() => {
-    return loans
-      .map((l) => {
-        const copy: any = (l as any).expand?.copy_id
-        const bookId: string | undefined = copy?.book_id
-        const childId: string | undefined = (l as any).child_id
-        const child = childId ? childById.get(childId) : undefined
-        return {
-          loan: l,
-          childId,
-          bookId,
-          bookTitle: (bookId && booksTitleById[bookId]) || 'Livro removido',
-          childName: child?.name || '—',
-          classroom: child?.classroom,
-          pendente: isLoanPending(l),
-        }
-      })
-      .filter((r) => r.childId && childById.has(r.childId))
+    return loans.map((l) => {
+      const copy: any = (l as any).expand?.copy_id
+      const bookId: string | undefined = copy?.book_id
+      const liveBookTitle = bookId ? booksTitleById[bookId] : undefined
+      const isBookDeleted = !liveBookTitle && (!copy || !bookId)
+      const rawBookTitle = liveBookTitle || l.book_title || 'Livro'
+      const bookTitle = isBookDeleted ? `${rawBookTitle} (excluído)` : rawBookTitle
+
+      const childId: string | undefined = (l as any).child_id
+      const liveChild = childId ? childById.get(childId) : undefined
+      const isChildDeleted = !liveChild
+      const rawChildName = liveChild?.name || l.child_name || 'Criança'
+      const childName = isChildDeleted ? `${rawChildName} (excluído)` : rawChildName
+      const classroom = liveChild?.classroom || l.classroom
+
+      return {
+        loan: l,
+        childId: childId || `deleted:${l.id}`,
+        isChildDeleted,
+        bookId: bookId || `deleted:${rawBookTitle}`,
+        isBookDeleted,
+        rawBookTitle,
+        rawChildName,
+        bookTitle,
+        childName,
+        classroom,
+        pendente: isLoanPending(l),
+      }
+    })
   }, [loans, booksTitleById, childById])
 
   const counts = useMemo(
@@ -102,7 +114,9 @@ export default function LoanReportsDialog({
     const byBook = new Map<
       string,
       {
+        key: string
         title: string
+        isDeleted: boolean
         total: number
         emprestados: number
         devolvidos: number
@@ -110,10 +124,19 @@ export default function LoanReportsDialog({
       }
     >()
     for (const r of filteredBySituacao) {
-      let entry = byBook.get(r.bookId || r.bookTitle)
+      const groupKey = r.bookId
+      let entry = byBook.get(groupKey)
       if (!entry) {
-        entry = { title: r.bookTitle, total: 0, emprestados: 0, devolvidos: 0, loans: [] }
-        byBook.set(r.bookId || r.bookTitle, entry)
+        entry = {
+          key: groupKey,
+          title: r.bookTitle,
+          isDeleted: r.isBookDeleted,
+          total: 0,
+          emprestados: 0,
+          devolvidos: 0,
+          loans: [],
+        }
+        byBook.set(groupKey, entry)
       }
       entry.total++
       if (r.pendente) entry.emprestados++
@@ -131,8 +154,9 @@ export default function LoanReportsDialog({
     const byChild = new Map<
       string,
       {
-        childId: string
+        key: string
         name: string
+        isDeleted: boolean
         classroom?: string
         total: number
         pendentes: number
@@ -140,18 +164,19 @@ export default function LoanReportsDialog({
       }
     >()
     for (const r of resolved) {
-      let entry = byChild.get(r.childId!)
+      const groupKey = r.childId
+      let entry = byChild.get(groupKey)
       if (!entry) {
-        const child = childById.get(r.childId!)
         entry = {
-          childId: r.childId!,
-          name: child?.name || '—',
-          classroom: child?.classroom,
+          key: groupKey,
+          name: r.childName,
+          isDeleted: r.isChildDeleted,
+          classroom: r.classroom,
           total: 0,
           pendentes: 0,
           loans: [],
         }
-        byChild.set(r.childId!, entry)
+        byChild.set(groupKey, entry)
       }
       entry.total++
       if (r.pendente) entry.pendentes++
@@ -253,9 +278,19 @@ export default function LoanReportsDialog({
                     </TableRow>
                   ) : (
                     bookRows.map((row) => (
-                      <TableRow key={row.title}>
+                      <TableRow key={row.key}>
                         <TableCell className="text-xs font-medium max-w-[220px]">
-                          <span className="line-clamp-2">{row.title}</span>
+                          <span className="line-clamp-2 flex items-center gap-1.5">
+                            <span>{row.title}</span>
+                            {row.isDeleted && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] text-muted-foreground border-dashed"
+                              >
+                                excluído
+                              </Badge>
+                            )}
+                          </span>
                         </TableCell>
                         <TableCell className="text-xs text-center">{row.total}</TableCell>
                         <TableCell className="text-xs text-center">
@@ -312,12 +347,20 @@ export default function LoanReportsDialog({
                 <div className="space-y-2">
                   {childRows.map((row) => (
                     <details
-                      key={row.childId}
+                      key={row.key}
                       className="rounded-md border bg-slate-50/60 dark:bg-slate-900/40"
                     >
                       <summary className="flex flex-wrap items-center gap-2 cursor-pointer select-none p-3 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-md">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {row.name}
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                          <span>{row.name}</span>
+                          {row.isDeleted && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] text-muted-foreground border-dashed"
+                            >
+                              excluído
+                            </Badge>
+                          )}
                         </span>
                         <Badge variant="outline" className="text-[10px]">
                           {classroomName(row.classroom)}

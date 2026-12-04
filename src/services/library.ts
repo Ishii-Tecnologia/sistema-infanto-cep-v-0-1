@@ -1,5 +1,5 @@
 import pb from '@/lib/pocketbase/client'
-import { Book, BookCopy, BookLoan } from '@/types'
+import { Book, BookCopy, BookLoan, Child } from '@/types'
 
 /**
  * Erro lançado quando o livro possui empréstimo ainda NÃO devolvido (ativo ou
@@ -250,6 +250,21 @@ export const libraryService = {
   },
 
   async deleteCopy(id: string): Promise<boolean> {
+    // Antes de excluir exemplar, desvincula copy_id de empréstimos devolvidos
+    const relatedLoans = await pb.collection('book_loans').getFullList<BookLoan>({
+      filter: `copy_id = "${id}"`,
+    })
+    const pendingLoans = relatedLoans.filter((l) => l.status === 'active' || l.status === 'overdue')
+    if (pendingLoans.length > 0) {
+      throw new Error('Não é possível excluir um exemplar que possui empréstimo ativo ou atrasado.')
+    }
+    for (const loan of relatedLoans) {
+      try {
+        await pb.collection('book_loans').update(loan.id, { copy_id: null })
+      } catch (err) {
+        console.warn(`Falha ao desvincular copy_id de loan ${loan.id}:`, err)
+      }
+    }
     await pb.collection('book_copies').delete(id)
     return true
   },
@@ -260,10 +275,14 @@ export const libraryService = {
    * 1. Se existe empréstimo ainda não devolvido (status 'active' ou 'overdue')
    *    para qualquer exemplar do livro, bloqueia com BookLoanHistoryError
    *    (mensagem amigável) — a devolução deve ser registrada primeiro.
-   * 2. Caso contrário, apaga o livro: exemplares e eventuais empréstimos já
-   *    devolvidos do histórico são removidos em cascata pelas relações
-   *    book_copies.book_id e book_loans.copy_id (migração 0035) — o usuário
-   *    confirmou que apagar o histórico devolvido junto é aceitável.
+   * 2. Caso contrário:
+   *    - Desvincula copy_id dos empréstimos devolvidos existentes para que a
+   *      exclusão dos exemplares não seja bloqueada pelo PocketBase nem apague
+   *      o histórico.
+   *    - Exclui os exemplares (book_copies).
+   *    - Exclui o livro (books).
+   *    O histórico devolvido de empréstimos permanece preservado com os snapshots
+   *    de título, autor, tombo, criança e sala (migração 0036).
    */
   async deleteBook(id: string): Promise<boolean> {
     // Busca o título uma única vez para mensagens de bloqueio amigáveis
@@ -276,25 +295,54 @@ export const libraryService = {
       return true
     }
 
-    // Empréstimos vinculados a qualquer exemplar do livro
+    // Exemplares do livro
     const copies = await pb.collection('book_copies').getFullList<BookCopy>({
       filter: `book_id = "${id}"`,
-      fields: 'id',
+      fields: 'id,copy_number',
     })
 
     if (copies.length > 0) {
-      const loansFilter = copies.map((c) => `copy_id = "${c.id}"`).join(' || ')
+      const copyIds = copies.map((c) => c.id)
+      const loansFilter = copyIds.map((cid) => `copy_id = "${cid}"`).join(' || ')
       const relatedLoans = await pb.collection('book_loans').getFullList<BookLoan>({
-        filter: `(${loansFilter}) && (status = "active" || status = "overdue")`,
-        fields: 'id',
+        filter: `(${loansFilter})`,
       })
-      if (relatedLoans.length > 0) {
+
+      // Se houver qualquer empréstimo pendente (ativo/atrasado), bloqueia a exclusão
+      const pendingLoans = relatedLoans.filter(
+        (l) => l.status === 'active' || l.status === 'overdue',
+      )
+      if (pendingLoans.length > 0) {
         throw new BookLoanHistoryError(title)
+      }
+
+      // Para os empréstimos devolvidos: garantir snapshot preenchido e desvincular copy_id
+      // para que a exclusão dos exemplares não trave nem apague o registro permanente
+      for (const loan of relatedLoans) {
+        const patch: Record<string, any> = { copy_id: null }
+        if (!loan.book_title && title) patch.book_title = title
+        const matchingCopy = copies.find((c) => c.id === loan.copy_id)
+        if (!loan.copy_number && matchingCopy?.copy_number) {
+          patch.copy_number = matchingCopy.copy_number
+        }
+        try {
+          await pb.collection('book_loans').update(loan.id, patch)
+        } catch (err) {
+          console.warn(`Falha ao desvincular copy_id do empréstimo ${loan.id}:`, err)
+        }
+      }
+
+      // Exclui os exemplares
+      for (const copy of copies) {
+        try {
+          await pb.collection('book_copies').delete(copy.id)
+        } catch (err) {
+          console.warn(`Falha ao excluir exemplar ${copy.id}:`, err)
+        }
       }
     }
 
-    // Sem empréstimo ativo: a cascata da migração 0035 remove exemplares (e o
-    // histórico já devolvido, se houver) junto com o livro
+    // Exclui o livro
     await pb.collection('books').delete(id)
     return true
   },
@@ -349,12 +397,40 @@ export const libraryService = {
     const dueDate = new Date()
     dueDate.setDate(loanDate.getDate() + days)
 
+    // 3. Obter snapshots do livro e da criança para persistência definitiva
+    let bookTitle = ''
+    let bookAuthor = ''
+    if (copy.book_id) {
+      try {
+        const book = await pb.collection('books').getOne<Book>(copy.book_id)
+        bookTitle = book.title || ''
+        bookAuthor = book.author || ''
+      } catch {
+        /* intentionally ignored */
+      }
+    }
+
+    let childName = ''
+    let classroom = ''
+    try {
+      const child = await pb.collection('children').getOne<Child>(childId)
+      childName = child.name || ''
+      classroom = child.classroom || ''
+    } catch {
+      /* intentionally ignored */
+    }
+
     const loan = await pb.collection('book_loans').create<BookLoan>({
       copy_id: copyId,
       child_id: childId,
       loan_date: loanDate.toISOString(),
       due_date: dueDate.toISOString(),
       status: 'active',
+      book_title: bookTitle,
+      book_author: bookAuthor,
+      copy_number: copy.copy_number || '',
+      child_name: childName,
+      classroom: classroom,
     })
 
     // Atualizar status do exemplar

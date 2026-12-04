@@ -466,16 +466,20 @@ export const familyService = {
       })
 
       for (const child of children) {
-        // Remove empréstimos de livros vinculados à criança (para manter consistência do acervo se houver)
+        // NOTA: book_loans NÃO é excluído (registro permanente do histórico de empréstimos).
+        // Apenas desvincula child_id dos empréstimos garantindo snapshot de child_name/classroom.
         try {
-          const loans = await pb.collection('book_loans').getFullList({
+          const loans = await pb.collection('book_loans').getFullList<any>({
             filter: `child_id = "${child.id}"`,
           })
           for (const loan of loans) {
-            await pb.collection('book_loans').delete(loan.id)
+            const patch: Record<string, any> = { child_id: null }
+            if (!loan.child_name && child.name) patch.child_name = child.name
+            if (!loan.classroom && child.classroom) patch.classroom = child.classroom
+            await pb.collection('book_loans').update(loan.id, patch)
           }
         } catch (loanErr) {
-          console.warn('Erro ao remover empréstimos de livros da criança:', loanErr)
+          console.warn('Erro ao desvincular empréstimos da criança excluída:', loanErr)
         }
 
         // Remove registros de frequência da criança
@@ -606,6 +610,22 @@ export const childService = {
   },
 
   async delete(id: string): Promise<boolean> {
+    // Preserva histórico permanente de empréstimos: preenche snapshots e desvincula child_id
+    try {
+      const child = await pb.collection('children').getOne<Child>(id)
+      const loans = await pb.collection('book_loans').getFullList<any>({
+        filter: `child_id = "${id}"`,
+      })
+      for (const loan of loans) {
+        const patch: Record<string, any> = { child_id: null }
+        if (!loan.child_name && child.name) patch.child_name = child.name
+        if (!loan.classroom && child.classroom) patch.classroom = child.classroom
+        await pb.collection('book_loans').update(loan.id, patch)
+      }
+    } catch (err) {
+      console.warn('Aviso ao desvincular empréstimos antes de excluir criança:', err)
+    }
+
     await pb.collection('children').delete(id)
     return true
   },

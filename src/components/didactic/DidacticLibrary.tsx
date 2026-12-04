@@ -187,7 +187,8 @@ export const DidacticLibrary: React.FC<{ className?: string }> = ({ className })
     (r.expand?.requester as unknown as { email?: string } | undefined)?.email ||
     'Operador'
 
-  const bookTitle = (id: string): string => books.find((b) => b.id === id)?.title || 'Livro'
+  const bookTitle = (id?: string, fallback?: string): string =>
+    (id ? books.find((b) => b.id === id)?.title : undefined) || fallback || 'Livro'
 
   const myRequests = useMemo(() => {
     const uid = user?.id
@@ -655,7 +656,20 @@ export const DidacticLibrary: React.FC<{ className?: string }> = ({ className })
                     <TableRow key={loan.id} className={cn(overdue && 'bg-red-50/60')}>
                       <TableCell>{requesterName(loan)}</TableCell>
                       <TableCell className="font-medium">
-                        {loan.expand?.book_id?.title || bookTitle(loan.book_id)}
+                        <span className="flex items-center gap-1.5">
+                          <span>
+                            {loan.expand?.book_id?.title ||
+                              bookTitle(loan.book_id, loan.book_title)}
+                          </span>
+                          {!loan.book_id && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] text-muted-foreground border-dashed"
+                            >
+                              excluído
+                            </Badge>
+                          )}
+                        </span>
                       </TableCell>
                       <TableCell className="text-center">{loan.quantity}</TableCell>
                       <TableCell className="hidden md:table-cell">

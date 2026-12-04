@@ -217,13 +217,18 @@ export type LoanStatus = 'active' | 'returned' | 'overdue'
 
 export interface BookLoan {
   id: string
-  copy_id: string
-  child_id: string
+  copy_id?: string
+  child_id?: string
   loan_date: string
   due_date: string
   return_date?: string
   status: LoanStatus
   notes?: string
+  book_title?: string
+  book_author?: string
+  copy_number?: string
+  child_name?: string
+  classroom?: string
   created?: string
   updated?: string
   expand?: {
@@ -271,14 +276,17 @@ export interface DidacticRequest {
 
 export interface DidacticLoan {
   id: string
-  request_id: string
-  book_id: string
-  requester: string
+  request_id?: string
+  book_id?: string
+  requester?: string
   quantity: number
   loan_date: string
   due_date: string
   return_date?: string
   status: 'ativo' | 'devolvido'
+  book_title?: string
+  book_author?: string
+  requester_name?: string
   created?: string
   updated?: string
   expand?: {

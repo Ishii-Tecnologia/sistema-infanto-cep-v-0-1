@@ -171,16 +171,26 @@ onRecordUpdate((e) => {
     const now = new Date()
     const due = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
     const loansCol = txApp.findCollectionByNameOrId('didactic_loans')
+    let reqUserName = ''
+    try {
+      const u = txApp.findRecordById('users', rec.getString('requester'))
+      if (u) {
+        reqUserName = u.getString('name') || u.getString('email') || ''
+      }
+    } catch (_) {}
+
     const loanRec = new Record(loansCol)
     loanRec.set('request_id', rec.id)
-    loanRec.set('book_id', rec.getString('book_id'))
+    loanRec.set('book_id', book.id)
     loanRec.set('requester', rec.getString('requester'))
-    loanRec.set('quantity', quantity)
+    loanRec.set('quantity', qty)
     loanRec.set('loan_date', now.toISOString())
     loanRec.set('due_date', due.toISOString())
     loanRec.set('status', 'ativo')
+    loanRec.set('book_title', book.getString('title'))
+    loanRec.set('book_author', book.getString('author'))
+    loanRec.set('requester_name', reqUserName)
     txApp.save(loanRec)
-
     rec.set('loan_id', loanRec.id)
     rec.set('decided_at', now.toISOString())
     txApp.save(rec)
