@@ -41,6 +41,7 @@ import { AnoLetivo, SabadoLetivo, JanelaFeriado, Lesson } from '@/types'
 import { DatePickerBR } from '@/components/DatePickerBR'
 import pb from '@/lib/pocketbase/client'
 import { isAuthExpiredError, getFriendlySyncErrorMessage } from '@/lib/pocketbase/errors'
+import { groupJanelas, nextDay, toIsoDay, JanelaGroup } from '@/services/janelaGrouping'
 
 /**
  * Painel "Ano Letivo e Janelas de Feriados" — fonte única de verdade do
@@ -89,6 +90,10 @@ export default function YearHolidaysPanel({
   const [editJanelaModalOpen, setEditJanelaModalOpen] = useState(false)
   const [editingJanelaId, setEditingJanelaId] = useState<string | null>(null)
   const [editingJanelaIndex, setEditingJanelaIndex] = useState<number | null>(null)
+  /** IDs das janelas (janela_feriado) que compõem o grupo/faixa em edição */
+  const [editingGroupJanelaIds, setEditingGroupJanelaIds] = useState<string[]>([])
+  /** Grupo/faixa completo em edição (pode conter várias janelas, uma por sábado) */
+  const [editingGroup, setEditingGroup] = useState<JanelaGroup | null>(null)
   const [editJanelaNome, setEditJanelaNome] = useState('')
   const [editJanelaStart, setEditJanelaStart] = useState('')
   const [editJanelaEnd, setEditJanelaEnd] = useState('')
@@ -97,6 +102,8 @@ export default function YearHolidaysPanel({
   // Modal de Confirmação de Exclusão de Janela de Feriado / Recesso
   const [deleteRecessModalOpen, setDeleteRecessModalOpen] = useState(false)
   const [recessToDeleteIndex, setRecessToDeleteIndex] = useState<number | null>(null)
+  /** Grupo/faixa completo marcado para exclusão — pode conter várias janelas (uma por sábado) */
+  const [recessToDeleteGroup, setRecessToDeleteGroup] = useState<JanelaGroup | null>(null)
   const [deletingRecess, setDeletingRecess] = useState(false)
 
   // Guarda de permissão para Admin e Dirigente
@@ -409,7 +416,7 @@ export default function YearHolidaysPanel({
       // (Com validação de sobreposição no backend)
       for (const rec of updatedRecesses) {
         const dStr = rec.date.split('T')[0]
-        const existingJan = janelasDoAno.find((j) => j.data_inicio.startsWith(dStr))
+        const existingJan = janelasDoAno.find((j) => toIsoDay(j.data_inicio) === dStr)
         if (!existingJan) {
           try {
             await schoolYearService.createJanela({
@@ -689,62 +696,72 @@ export default function YearHolidaysPanel({
     toast({ title: 'Janela de recesso adicionada!' })
   }
 
-  const handleRequestRemoveRecess = (indexToRemove: number) => {
+  const handleRequestRemoveRecess = (group: JanelaGroup, indexToRemove: number) => {
     setRecessToDeleteIndex(indexToRemove)
+    setRecessToDeleteGroup(group)
     setDeleteRecessModalOpen(true)
   }
 
   const handleConfirmRemoveRecess = async () => {
     if (recessToDeleteIndex === null) return
-    const item = recessList[recessToDeleteIndex]
+    const group = recessToDeleteGroup
     try {
       setDeletingRecess(true)
-      if (item && selectedAnoLetivoRecord) {
-        const dStr = item.date.split('T')[0]
-        const foundJan = janelasDoAno.find((j) => j.data_inicio.startsWith(dStr))
-        if (foundJan) {
+      // Faixa agrupada: remove TODAS as janelas do grupo (uma por sábado do recesso)
+      const janelaIds = group?.janelas.map((j) => j.id) ?? []
+      if (janelaIds.length > 0 && selectedAnoLetivoRecord) {
+        let removedCount = 0
+        for (const id of janelaIds) {
           try {
-            await schoolYearService.deleteJanela(foundJan.id)
-            setJanelasDoAno(janelasDoAno.filter((j) => j.id !== foundJan.id))
-
-            auditLogService.recordLog({
-              recordType: 'Janela de Recesso/Feriado',
-              recordIdentifier: item?.name || 'Janela de Recesso',
-              details: `Removida da configuração do ano letivo • Data base: ${item?.date || ''}`,
-            })
+            await schoolYearService.deleteJanela(id)
+            removedCount++
           } catch {
-            /* intentionally ignored */
+            /* segue com as demais janelas do grupo */
           }
         }
+        if (removedCount > 0) {
+          const removedIds = new Set(janelaIds)
+          setJanelasDoAno(janelasDoAno.filter((j) => !removedIds.has(j.id)))
+
+          const periodoTxt = group
+            ? group.isMultiDay
+              ? `${formatDate(group.startDate)} a ${formatDate(group.endDate)}`
+              : formatDate(group.startDate)
+            : ''
+          auditLogService.recordLog({
+            recordType: 'Janela de Recesso/Feriado',
+            recordIdentifier: group?.nome || 'Janela de Recesso',
+            details: `Removida da configuração do ano letivo • Período: ${periodoTxt} • ${removedCount} janela(s) de sábado`,
+          })
+        }
       }
-      setRecessList(recessList.filter((_, i) => i !== recessToDeleteIndex))
+      // Remove da lista local todas as datas pertencentes ao grupo
+      const groupDates = new Set(group?.janelas.map((j) => toIsoDay(j.data_inicio)) ?? [])
+      const remaining =
+        groupDates.size > 0
+          ? recessList.filter((r) => !groupDates.has(r.date.split('T')[0]))
+          : recessList.filter((_, i) => i !== recessToDeleteIndex)
+      setRecessList(remaining)
       toast({
         title: 'Sistema Infanto-CEP',
-        description: `A janela "${item?.name}" foi removida com sucesso do calendário no Sistema Infanto-CEP.`,
+        description: `A janela "${group?.nome}" foi removida com sucesso do calendário no Sistema Infanto-CEP.`,
       })
       setDeleteRecessModalOpen(false)
       setRecessToDeleteIndex(null)
+      setRecessToDeleteGroup(null)
     } finally {
       setDeletingRecess(false)
     }
   }
 
-  const handleOpenEditJanela = (rec: RecessSaturday, index: number) => {
-    const dStr = rec.date.split('T')[0]
-    const matchedJan = janelasDoAno.find(
-      (j) => j.data_inicio.startsWith(dStr) || j.nome === rec.name,
-    )
+  const handleOpenEditJanela = (group: JanelaGroup, index: number) => {
     setEditingJanelaIndex(index)
-    setEditingJanelaId(matchedJan?.id || null)
-    setEditJanelaNome(matchedJan?.nome || rec.name)
-    setEditJanelaStart(matchedJan?.data_inicio ? matchedJan.data_inicio.split('T')[0] : dStr)
-    setEditJanelaEnd(
-      matchedJan?.data_fim
-        ? matchedJan.data_fim.split('T')[0]
-        : matchedJan?.data_inicio
-          ? matchedJan.data_inicio.split('T')[0]
-          : dStr,
-    )
+    setEditingGroup(group)
+    setEditingGroupJanelaIds(group.janelas.map((j) => j.id))
+    setEditingJanelaId(group.janelas[0]?.id || null)
+    setEditJanelaNome(group.nome)
+    setEditJanelaStart(group.startDate)
+    setEditJanelaEnd(group.endDate)
     setEditJanelaModalOpen(true)
   }
 
@@ -792,7 +809,83 @@ export default function YearHolidaysPanel({
     try {
       setSavingEditJanela(true)
 
-      if (editingJanelaId && selectedAnoLetivoRecord) {
+      // Sábados dentro do novo período (modelo do banco: UMA janela por sábado do recesso)
+      const saturdaysInRange: string[] = []
+      {
+        let cur = sStr
+        let guard = 0
+        while (cur <= eStr && guard < 200) {
+          const [y, m, d] = cur.split('-').map(Number)
+          if (y && m && d && new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay() === 6) {
+            saturdaysInRange.push(cur)
+          }
+          cur = nextDay(cur)
+          guard++
+        }
+      }
+
+      // Faixa agrupada (várias janelas) ou período que cruza vários sábados:
+      // recria UMA janela por sábado, mantendo o modelo de dados atual
+      // (geração/sincronização do calendário continuam funcionando igual).
+      const targetJanelaIds =
+        editingGroupJanelaIds.length > 0
+          ? editingGroupJanelaIds
+          : editingJanelaId
+            ? [editingJanelaId]
+            : []
+      const needsPerSaturday =
+        !!selectedAnoLetivoRecord && (targetJanelaIds.length > 1 || saturdaysInRange.length > 1)
+
+      if (needsPerSaturday) {
+        const originalIds = new Set(targetJanelaIds)
+        for (const id of targetJanelaIds) {
+          try {
+            await schoolYearService.deleteJanela(id)
+          } catch (delErr) {
+            console.warn('Remoção de janela antiga do grupo ignorada:', delErr)
+          }
+        }
+        if (saturdaysInRange.length > 0) {
+          for (const dateStr of saturdaysInRange) {
+            try {
+              await schoolYearService.createJanela({
+                ano_letivo_id: selectedAnoLetivoRecord.id,
+                nome: trimmedNome.substring(0, 120),
+                data_inicio: `${dateStr} 00:00:00.000Z`,
+                data_fim: `${dateStr} 23:59:59.000Z`,
+                revisado: true,
+              })
+            } catch (createErr) {
+              toast({
+                title: 'Erro ao recriar janelas do recesso',
+                description: getFriendlySyncErrorMessage(
+                  createErr,
+                  'criação de janelas do recesso',
+                ),
+                variant: 'destructive',
+              })
+            }
+          }
+        } else {
+          // Período sem nenhum sábado: mantém como uma única janela multi-dia
+          try {
+            await schoolYearService.createJanela({
+              ano_letivo_id: selectedAnoLetivoRecord.id,
+              nome: trimmedNome.substring(0, 120),
+              data_inicio: `${sStr} 00:00:00.000Z`,
+              data_fim: `${eStr} 23:59:59.000Z`,
+              revisado: true,
+            })
+          } catch (createErr) {
+            toast({
+              title: 'Erro ao recriar janela do recesso',
+              description: getFriendlySyncErrorMessage(createErr, 'criação de janela do recesso'),
+              variant: 'destructive',
+            })
+          }
+        }
+        setJanelasDoAno(janelasDoAno.filter((j) => !originalIds.has(j.id)))
+      } else if (editingJanelaId && selectedAnoLetivoRecord) {
         await schoolYearService.updateJanela(editingJanelaId, {
           nome: trimmedNome.substring(0, 120),
           data_inicio: `${sStr} 00:00:00.000Z`,
@@ -820,6 +913,20 @@ export default function YearHolidaysPanel({
             name: j.nome,
           })),
         )
+      } else if (editingGroup) {
+        // Ano ainda não salvo no banco: recompõe a lista local substituindo o grupo
+        const groupDates = new Set(
+          editingGroup.janelas.length > 0
+            ? editingGroup.janelas.map((j) => toIsoDay(j.data_inicio))
+            : [editingGroup.startDate],
+        )
+        const rebuilt = recessList.filter((r) => !groupDates.has(r.date.split('T')[0]))
+        const newDates = saturdaysInRange.length > 0 ? saturdaysInRange : [sStr]
+        for (const dStr of newDates) {
+          rebuilt.push({ date: dStr, name: trimmedNome })
+        }
+        rebuilt.sort((a, b) => a.date.localeCompare(b.date))
+        setRecessList(rebuilt)
       } else {
         const updated = [...recessList]
         if (editingJanelaIndex !== null && updated[editingJanelaIndex]) {
@@ -836,6 +943,8 @@ export default function YearHolidaysPanel({
       setEditJanelaModalOpen(false)
       setEditingJanelaId(null)
       setEditingJanelaIndex(null)
+      setEditingGroup(null)
+      setEditingGroupJanelaIds([])
     } catch (err: unknown) {
       toast({
         title: 'Sobreposição de feriados',
@@ -1041,22 +1150,24 @@ export default function YearHolidaysPanel({
             </div>
 
             <div className="max-h-60 overflow-y-auto space-y-1.5 border rounded-lg p-2 bg-slate-50/50 dark:bg-slate-900/30">
-              {recessList.map((rec, i) => {
-                const dStr = rec.date.split('T')[0]
-                const matchedJan = janelasDoAno.find(
-                  (j) => j.data_inicio.startsWith(dStr) || j.nome === rec.name,
-                )
-                const startDateStr = matchedJan?.data_inicio
-                  ? matchedJan.data_inicio.split('T')[0]
-                  : dStr
-                const endDateStr = matchedJan?.data_fim
-                  ? matchedJan.data_fim.split('T')[0]
-                  : startDateStr
-                const hasMultiDays = endDateStr !== startDateStr
+              {(() => {
+                // Faixas agrupadas: janelas contíguas de mesmo nome viram UMA linha
+                // (ex.: Férias de Julho = 5 sábados exibidos como 03/07 a 31/07)
+                const recessGroups: JanelaGroup[] = selectedAnoLetivoRecord
+                  ? groupJanelas(janelasDoAno)
+                  : recessList
+                      .map((r) => ({
+                        startDate: r.date.split('T')[0],
+                        endDate: r.date.split('T')[0],
+                        nome: r.name,
+                        janelas: [] as JanelaFeriado[],
+                        isMultiDay: false,
+                      }))
+                      .sort((a, b) => a.startDate.localeCompare(b.startDate))
 
-                return (
+                return recessGroups.map((group, i) => (
                   <div
-                    key={`${rec.date}-${i}`}
+                    key={`${group.startDate}-${group.endDate}-${group.nome}-${i}`}
                     className="flex items-center justify-between p-2 rounded bg-white dark:bg-slate-900 border text-xs gap-2"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1064,23 +1175,31 @@ export default function YearHolidaysPanel({
                         variant="outline"
                         className="font-mono text-[10px] font-semibold text-indigo-700 bg-indigo-50 border-indigo-200 shrink-0"
                       >
-                        {hasMultiDays
-                          ? `${formatDate(startDateStr)} a ${formatDate(endDateStr)}`
-                          : formatDate(startDateStr)}
+                        {group.isMultiDay
+                          ? `${formatDate(group.startDate)} a ${formatDate(group.endDate)}`
+                          : formatDate(group.startDate)}
                       </Badge>
                       <span
                         className="font-medium text-slate-800 dark:text-slate-200 truncate"
-                        title={rec.name}
+                        title={group.nome}
                       >
-                        {rec.name}
+                        {group.nome}
                       </span>
+                      {group.janelas.length > 1 && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-normal text-slate-500 border-slate-200 dark:border-slate-700 shrink-0"
+                        >
+                          {group.janelas.length} sábados
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {canManage && (
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => handleOpenEditJanela(rec, i)}
+                          onClick={() => handleOpenEditJanela(group, i)}
                           className="h-7 px-2 text-xs text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
                           title="Alterar período e nome desta janela de feriado"
                         >
@@ -1092,7 +1211,7 @@ export default function YearHolidaysPanel({
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => handleRequestRemoveRecess(i)}
+                          onClick={() => handleRequestRemoveRecess(group, i)}
                           className="h-7 w-7 p-0 text-rose-600 hover:text-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                           title="Remover recesso"
                         >
@@ -1101,8 +1220,8 @@ export default function YearHolidaysPanel({
                       )}
                     </div>
                   </div>
-                )
-              })}
+                ))
+              })()}
             </div>
 
             {/* Formulário para Adicionar Sábado com Recesso */}
@@ -1267,6 +1386,13 @@ export default function YearHolidaysPanel({
               </div>
             </div>
 
+            {editingGroupJanelaIds.length > 1 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded p-2">
+                Este período agrupa <strong>{editingGroupJanelaIds.length} sábados</strong> do
+                recesso. Ao salvar, as janelas dos sábados dentro do novo período serão recriadas
+                com o novo nome e período (o resto do calendário não é afetado).
+              </p>
+            )}
             <p className="text-[11px] text-muted-foreground">
               A alteração será validada contra sobreposições com outras janelas cadastradas. Para
               aplicar ao calendário após salvar, utilize o botão &quot;Sincronizar Calendário de
@@ -1317,10 +1443,8 @@ export default function YearHolidaysPanel({
             </DialogTitle>
             <DialogDescription className="text-xs">
               Você está prestes a remover a janela de feriado/recesso{' '}
-              <strong>
-                {recessToDeleteIndex !== null ? recessList[recessToDeleteIndex]?.name : ''}
-              </strong>{' '}
-              do calendário do ano letivo {selectedYearNum}.
+              <strong>{recessToDeleteGroup?.nome || ''}</strong> do calendário do ano letivo{' '}
+              {selectedYearNum}.
             </DialogDescription>
           </DialogHeader>
 
@@ -1331,6 +1455,12 @@ export default function YearHolidaysPanel({
                 Esta ação é irreversível e definitiva.
               </p>
               <ul className="list-disc list-inside text-rose-700 dark:text-rose-400 space-y-1 text-[11px]">
+                {recessToDeleteGroup && recessToDeleteGroup.janelas.length > 1 && (
+                  <li>
+                    Esta faixa agrupa <strong>{recessToDeleteGroup.janelas.length} sábados</strong>{' '}
+                    do recesso; todas as janelas serão removidas juntas.
+                  </li>
+                )}
                 <li>
                   A janela de recesso/feriado será desvinculada deste ano letivo no{' '}
                   <strong>Sistema Infanto-CEP</strong>.
@@ -1344,7 +1474,7 @@ export default function YearHolidaysPanel({
             <p className="text-[11px] text-muted-foreground">
               Deseja realmente confirmar a exclusão da janela{' '}
               <strong className="text-slate-900 dark:text-slate-100">
-                {recessToDeleteIndex !== null ? recessList[recessToDeleteIndex]?.name : ''}
+                {recessToDeleteGroup?.nome || ''}
               </strong>
               ?
             </p>
