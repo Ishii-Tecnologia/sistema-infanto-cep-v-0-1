@@ -163,9 +163,14 @@ onRecordUpdate((e) => {
       )
     }
 
-    // Débito do acervo (nunca negativo — validado acima)
-    book.set('available_copies', available - quantity)
-    txApp.save(book)
+    // Débito do acervo (nunca negativo — validado acima). SQL direto: o hook
+    // de didactic_books restaura os contadores em qualquer save via app,
+    // o que desfaria o débito.
+    txApp
+      .db()
+      .newQuery('UPDATE didactic_books SET available_copies = {:a} WHERE id = {:id}')
+      .bind({ a: available - quantity, id: book.id })
+      .execute()
 
     // Empréstimo com prazo de 14 dias a partir de hoje
     const now = new Date()
@@ -191,9 +196,10 @@ onRecordUpdate((e) => {
     loanRec.set('book_author', book.getString('author'))
     loanRec.set('requester_name', reqUserName)
     txApp.save(loanRec)
+    // Vínculo gravado no próprio registro: o save externo (e.next()) persiste.
+    // Não salvar 'rec' aqui evita disparar este mesmo hook de novo.
     rec.set('loan_id', loanRec.id)
     rec.set('decided_at', now.toISOString())
-    txApp.save(rec)
   })
   // A transação já persistiu tudo; o e.next() abaixo regrava os mesmos valores
   // (idempotente) e completa o fluxo padrão do PocketBase.
