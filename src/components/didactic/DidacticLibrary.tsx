@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
-import { getErrorMessage, isAuthExpiredError } from '@/lib/pocketbase/errors'
+import {
+  getErrorMessage,
+  getFriendlyRequestDecisionErrorMessage,
+  isAuthExpiredError,
+} from '@/lib/pocketbase/errors'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/academic'
 import { DidacticBook, DidacticLoan, DidacticRequest } from '@/types'
@@ -293,7 +297,7 @@ export const DidacticLibrary: React.FC<{ className?: string }> = ({ className })
       toast({
         title:
           decision === 'aprovada' ? 'Erro ao aprovar solicitação' : 'Erro ao recusar solicitação',
-        description: getErrorMessage(err),
+        description: getFriendlyRequestDecisionErrorMessage(err),
         variant: 'destructive',
       })
     } finally {
