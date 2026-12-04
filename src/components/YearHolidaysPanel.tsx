@@ -40,7 +40,7 @@ import { auditLogService } from '@/services/auditLogs'
 import { AnoLetivo, SabadoLetivo, JanelaFeriado, Lesson } from '@/types'
 import { DatePickerBR } from '@/components/DatePickerBR'
 import pb from '@/lib/pocketbase/client'
-import { isAuthExpiredError } from '@/lib/pocketbase/errors'
+import { isAuthExpiredError, getFriendlySyncErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
  * Painel "Ano Letivo e Janelas de Feriados" — fonte única de verdade do
@@ -234,10 +234,10 @@ export default function YearHolidaysPanel({
       setNewYearModalOpen(false)
       await reloadSettings()
       notifyDataChanged()
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: 'Erro ao criar ano',
-        description: err?.message || 'Falha ao cadastrar novo ano letivo.',
+        description: getFriendlySyncErrorMessage(err, 'criação de ano letivo'),
         variant: 'destructive',
       })
     }
@@ -309,10 +309,10 @@ export default function YearHolidaysPanel({
         })),
       )
       await reloadSettings()
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: 'Erro na replicação',
-        description: err?.message || 'Falha ao replicar do ano anterior.',
+        description: getFriendlySyncErrorMessage(err, 'replicação do ano letivo'),
         variant: 'destructive',
       })
     } finally {
@@ -439,10 +439,10 @@ export default function YearHolidaysPanel({
         title: 'Ano Letivo e Feriados Salvos!',
         description: `Configurações para ${normalizedConfig.year} registradas na fonte única de verdade (Sistema Infanto-CEP).`,
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: 'Erro ao salvar ano letivo',
-        description: err?.message || 'Falha ao salvar.',
+        description: getFriendlySyncErrorMessage(err, 'ano letivo'),
         variant: 'destructive',
       })
     } finally {
@@ -626,12 +626,7 @@ export default function YearHolidaysPanel({
         return
       }
 
-      const errMsg =
-        err?.data?.message ||
-        err?.message ||
-        (err?.status === 429
-          ? 'Muitas requisições simultâneas. Tente novamente em instantes.'
-          : 'Falha na sincronização.')
+      const errMsg = getFriendlySyncErrorMessage(err, 'calendário')
       toast({
         title: 'Erro ao sincronizar calendário',
         description: errMsg,
@@ -676,13 +671,10 @@ export default function YearHolidaysPanel({
           revisado: true,
         })
         setJanelasDoAno([...janelasDoAno, created])
-      } catch (err: any) {
+      } catch (err: unknown) {
         toast({
           title: 'Sobreposição de feriados',
-          description:
-            err?.data?.message ||
-            err?.message ||
-            'O período informado coincide com outra janela de feriado já cadastrada neste ano.',
+          description: getFriendlySyncErrorMessage(err, 'cadastro de janela de feriado'),
           variant: 'destructive',
         })
         return
@@ -844,13 +836,10 @@ export default function YearHolidaysPanel({
       setEditJanelaModalOpen(false)
       setEditingJanelaId(null)
       setEditingJanelaIndex(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: 'Sobreposição de feriados',
-        description:
-          err?.data?.message ||
-          err?.message ||
-          'O período informado coincide com outra janela de feriado já cadastrada neste ano.',
+        description: getFriendlySyncErrorMessage(err, 'edição de janela de feriado'),
         variant: 'destructive',
       })
     } finally {

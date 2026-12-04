@@ -1,6 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { Lesson, LessonPlan, ClassroomId } from '@/types'
 import { SchoolYearConfig, RecessSaturday } from '@/contexts/AcademicContext'
+import { applySaturdayDateRotation } from '@/services/lessonsDateRotation'
 
 export const DEFAULT_THEMES_30 = [
   { num: 1, block: 'Deus e a Criação', theme: 'Deus, Pai e Criador de Todas as Coisas' },
@@ -374,39 +375,10 @@ export async function syncOrRegenerateCalendar(
     }
 
     if (updatesToMake.length > 0) {
-      // Fase 1: se houver risco de colisão de datas entre as próprias aulas que serão alteradas,
-      // temporariamente mudamos a data para uma data fictícia temporária com sufixo do id
-      // apenas se a data de destino já estiver ocupada por outra aula.
-      const allCurrentDatesInDb = new Set(existingLessons.map((l) => toIsoDateOnly(l.date)))
-      const needsTempShift = updatesToMake.some((u) => allCurrentDatesInDb.has(u.targetDate))
-
-      if (needsTempShift) {
-        onProgress?.('Ajustando janelas de datas para evitar colisões...')
-        for (let i = 0; i < updatesToMake.length; i++) {
-          const item = updatesToMake[i]
-          // Atribui uma data temporária única fora do intervalo escolar (ex: ano 2099)
-          const tempDate = `2099-01-${String((i % 28) + 1).padStart(2, '0')} 00:00:00.000Z`
-          await withRetry(() =>
-            pb.collection('lessons').update(item.lesson.id, {
-              date: tempDate,
-            }),
-          )
-          await sleep(60)
-        }
-      }
-
-      // Fase 2: Aplica as datas finais normalizadas
-      for (const item of updatesToMake) {
-        onProgress?.(`Atualizando Aula #${item.sessionNum} para ${item.targetDate}...`)
-        await withRetry(() =>
-          pb.collection('lessons').update(item.lesson.id, {
-            date: `${item.targetDate} 00:00:00.000Z`,
-            year: year,
-            session_number: item.sessionNum,
-          }),
-        )
-        await sleep(80)
-      }
+      // Fases 1 a 3 (datas temporárias únicas, rotação final e recolocação de
+      // aulas extras fora da matriz) vivem em lessonsDateRotation.ts — corrige
+      // o 400 "Failed to update record." por colisão no índice único de datas.
+      await applySaturdayDateRotation(updatesToMake, existingLessons, saturdays, year, onProgress)
     }
 
     // Passo 2: Se o ano tinha menos de 30 aulas (ex: matriz incompleta),

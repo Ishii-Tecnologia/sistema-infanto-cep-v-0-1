@@ -56,6 +56,41 @@ export function getFriendlyDeleteErrorMessage(error: unknown): string {
   return msg || 'Não foi possível concluir a exclusão. Tente novamente.'
 }
 
+/**
+ * Mensagem amigável em português para falhas de sincronização (calendário de
+ * sábados, ano letivo etc.). Substitui o texto bruto do PocketBase (ex.:
+ * "Failed to update record.") por uma explicação em português. Quando o erro é
+ * uma violação do índice único de datas das aulas (idx_lessons_date), explica
+ * a colisão em linguagem de usuário.
+ */
+export function getFriendlySyncErrorMessage(error: unknown, contexto: string): string {
+  if (isAuthExpiredError(error)) {
+    return 'Sua sessão expirou. Faça login novamente para concluir a sincronização.'
+  }
+  const msg = getErrorMessage(error)
+  const normalized = (msg || '').toLowerCase()
+  const isUniqueViolation =
+    error instanceof ClientResponseError &&
+    error.status === 400 &&
+    (normalized.includes('failed to update record') ||
+      normalized.includes('unique constraint') ||
+      normalized.includes('idx_lessons_date') ||
+      normalized.includes('value already exists'))
+  if (isUniqueViolation) {
+    return `Não foi possível concluir a sincronização do ${contexto}: duas aulas ficaram com a mesma data. Tente sincronizar novamente — o sistema separa as datas automaticamente; se persistir, verifique se há duas aulas cadastradas para o mesmo sábado.`
+  }
+  if (normalized.includes('too many requests') || normalized.includes('429')) {
+    return 'Muitas requisições simultâneas. Tente novamente em instantes.'
+  }
+  // Nunca devolve texto bruto em inglês: se a mensagem parece técnica (sem
+  // acentos/pt-BR óbvios), cai na mensagem genérica amigável.
+  const looksLikeRawEnglish = /^[a-z0-9 .,'"!?:;()-]+$/i.test(msg) && !/[ãáâàéêíóôõúç]/i.test(msg)
+  if (msg && !looksLikeRawEnglish) {
+    return msg
+  }
+  return `Não foi possível concluir a sincronização do ${contexto}. Tente novamente em instantes.`
+}
+
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
