@@ -350,20 +350,29 @@ routerAdd('POST', '/backend/v1/infanto-cep/expurgo-logs', (e) => {
     ? cutoffDate.replace('T', ' ')
     : `${cutoffDate} 00:00:00`
 
-  // Buscar registros para contar quantos serão excluídos
-  const recordsToDelete = e.app.findRecordsByFilter(
-    'logs_exclusao',
-    `created < {:cutoff}`,
-    '-created',
-    5000,
-    0,
-    { cutoff: limitDateStr },
-  )
+  // Apagar registros em lotes de 100 para não carregar tudo na memória
+  const BATCH_SIZE = 100
+  let deletedCount = 0
 
-  const deletedCount = recordsToDelete.length
+  for (;;) {
+    const batch = e.app.findRecordsByFilter(
+      'logs_exclusao',
+      `created < {:cutoff}`,
+      '-created',
+      BATCH_SIZE,
+      0,
+      { cutoff: limitDateStr },
+    )
 
-  for (const logRec of recordsToDelete) {
-    e.app.delete(logRec)
+    if (!batch.length) break
+
+    for (const logRec of batch) {
+      e.app.delete(logRec)
+    }
+
+    deletedCount += batch.length
+
+    if (batch.length < BATCH_SIZE) break
   }
 
   // Grava o log da própria operação de expurgo
