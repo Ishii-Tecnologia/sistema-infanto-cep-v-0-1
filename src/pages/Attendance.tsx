@@ -370,6 +370,11 @@ export default function AttendancePage() {
   const currentLesson = lessons.find((l) => l.id === selectedLessonId)
   const currentPlan = currentLesson?.plans?.find((p) => p.classroom === selectedClassroom)
   const classroomBadge = getClassroomBadge(selectedClassroom, classrooms)
+  // Total exibido no botão de salvar = itens do payload da chamada
+  // (crianças + responsáveis participantes na Sala D), na sala/aula atual.
+  const attendanceRosterCount = children.length + salaDGuardians.length
+  const selectedClassroomName =
+    classrooms.find((c) => c.id === selectedClassroom)?.name || `Sala ${selectedClassroom}`
 
   // Estatísticas rápidas
   const countPresent = Object.values(attendances).filter((a) => a.status === 'present').length
@@ -836,7 +841,9 @@ export default function AttendancePage() {
           <Save className="h-5 w-5 mr-2" />
           {saving
             ? 'Gravando presenças no servidor...'
-            : `Salvar Chamada da ${classrooms.find((c) => c.id === selectedClassroom)?.name || `Sala ${selectedClassroom}`}`}
+            : attendanceRosterCount > 0
+              ? `Salvar Chamada da ${selectedClassroomName} (${attendanceRosterCount})`
+              : `Salvar Chamada da ${selectedClassroomName}`}
         </Button>
       </div>
 
