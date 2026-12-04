@@ -148,10 +148,20 @@ onRecordUpdate((e) => {
   }
 
   // APROVAÇÃO — transação: débito de estoque + criação do empréstimo.
+  //
+  // IMPORTANTE: decided_at e loan_id só podem ser gravados DENTRO da
+  // transação (txApp.save(recTx)) — nunca por mutação no objeto 'rec' fora
+  // dela (o fluxo externo do PocketBase regravaria o registro do PATCH e
+  // desfaria a mutação) e nunca por UPDATE SQL em didactic_requests
+  // (dispararia este mesmo hook de novo, antes da hora).
+  let savedLoanId = ''
   $app.runInTransaction(function (txApp) {
-    const book = txApp.findRecordById('didactic_books', rec.getString('book_id'))
+    // Recarrega o registro: o 'rec' do callback pode estar desatualizado em
+    // relação ao banco dentro da transação.
+    const recTx = txApp.findRecordById('didactic_requests', rec.id)
+    const book = txApp.findRecordById('didactic_books', recTx.getString('book_id'))
     const available = book.getInt('available_copies')
-    const quantity = rec.getInt('quantity')
+    const quantity = recTx.getInt('quantity')
 
     if (quantity > available) {
       throw new BadRequestError(
@@ -178,16 +188,16 @@ onRecordUpdate((e) => {
     const loansCol = txApp.findCollectionByNameOrId('didactic_loans')
     let reqUserName = ''
     try {
-      const u = txApp.findRecordById('users', rec.getString('requester'))
+      const u = txApp.findRecordById('users', recTx.getString('requester'))
       if (u) {
         reqUserName = u.getString('name') || u.getString('email') || ''
       }
     } catch (_) {}
 
     const loanRec = new Record(loansCol)
-    loanRec.set('request_id', rec.id)
+    loanRec.set('request_id', recTx.id)
     loanRec.set('book_id', book.id)
-    loanRec.set('requester', rec.getString('requester'))
+    loanRec.set('requester', recTx.getString('requester'))
     loanRec.set('quantity', quantity)
     loanRec.set('loan_date', now.toISOString())
     loanRec.set('due_date', due.toISOString())
@@ -196,13 +206,21 @@ onRecordUpdate((e) => {
     loanRec.set('book_author', book.getString('author'))
     loanRec.set('requester_name', reqUserName)
     txApp.save(loanRec)
-    // Vínculo gravado no próprio registro: o save externo (e.next()) persiste.
-    // Não salvar 'rec' aqui evita disparar este mesmo hook de novo.
-    rec.set('loan_id', loanRec.id)
-    rec.set('decided_at', now.toISOString())
+
+    // Vínculo + decisão gravados no PRÓPRIO registro, dentro da transação.
+    recTx.set('loan_id', loanRec.id)
+    recTx.set('decided_at', now.toISOString())
+    txApp.save(recTx)
+    savedLoanId = loanRec.id
   })
-  // A transação já persistiu tudo; o e.next() abaixo regrava os mesmos valores
-  // (idempotente) e completa o fluxo padrão do PocketBase.
+  // A transação já persistiu TUDO (status, decided_at, loan_id). O fluxo
+  // externo do PocketBase NÃO é continuado (return sem e.next()): regravar o
+  // registro do PATCH por cima do que a transação salvou zeraria loan_id e
+  // decided_at — exatamente o bug que perdia o vínculo. 'rec' não é salvo
+  // aqui porque já foi salvo dentro da transação.
+  if (savedLoanId !== '') {
+    return
+  }
   e.next()
 }, 'didactic_requests')
 
