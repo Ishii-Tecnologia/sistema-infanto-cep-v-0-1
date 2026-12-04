@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Eye, Gift, Phone, Trash2, Percent } from 'lucide-react'
+import { Eye, Gift, Phone, Trash2, Percent, Baby } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,11 +24,15 @@ import {
   isChildEligible,
   ChildAttendancePct,
 } from '@/services/natalEligibility'
+import { ageLabelFromBirthDate, isBelowMinAge } from '@/services/natalAge'
 import { settingsService } from '@/services/settings'
 import {
   FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT,
   FESTA_NATAL_MIN_PRESENCE_PCT_KEY,
   normalizeMinPresencePct,
+  FESTA_NATAL_MIN_AGE_DEFAULT,
+  FESTA_NATAL_MIN_AGE_KEY,
+  normalizeMinAge,
 } from '@/services/natalEligibility'
 
 interface NatalFamilyDialogProps {
@@ -38,29 +42,7 @@ interface NatalFamilyDialogProps {
   canLaunch?: boolean
 }
 
-/** Idade em texto completo a partir da data de nascimento (ISO ou yyyy-mm-dd); '' se não houver data. */
-function ageLabelFromBirthDate(birthDate?: string): string {
-  if (!birthDate) return ''
-  const clean = birthDate.trim().split('T')[0].split(' ')[0]
-  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  let birth: Date | null = null
-  if (match) {
-    birth = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  } else {
-    const parsed = new Date(clean)
-    if (Number.isNaN(parsed.getTime())) return ''
-    birth = parsed
-  }
-
-  const now = new Date()
-  let age = now.getFullYear() - birth.getFullYear()
-  const beforeBirthday =
-    now.getMonth() < birth.getMonth() ||
-    (now.getMonth() === birth.getMonth() && now.getDate() < birth.getDate())
-  if (beforeBirthday) age -= 1
-  if (age < 0) return ''
-  return `${age} anos`
-}
+/* ageLabelFromBirthDate e isBelowMinAge: helpers em services/natalAge.ts */
 
 /**
  * Ficha da família na Festa de Natal: responsáveis, crianças, lançamentos e
@@ -95,6 +77,8 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   const [pctByChild, setPctByChild] = useState<Record<string, ChildAttendancePct>>({})
   /** Mínimo configurado em Configurações (default 70). */
   const [minPct, setMinPct] = useState<number>(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT)
+  /** Idade mínima configurada (0 = sem limite). */
+  const [minAge, setMinAge] = useState<number>(FESTA_NATAL_MIN_AGE_DEFAULT)
   const [pctLoading, setPctLoading] = useState(false)
   const { hasRole } = useAuth()
   // Excluir lançamento: só admin autorizado (some no modo somente visualização).
@@ -151,11 +135,13 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     Promise.all([
       fetchNatalAttendancePct().catch(() => null),
       settingsService.getSetting(FESTA_NATAL_MIN_PRESENCE_PCT_KEY).catch(() => null),
+      settingsService.getSetting(FESTA_NATAL_MIN_AGE_KEY).catch(() => null),
     ])
-      .then(([pctRes, minPctRaw]) => {
+      .then(([pctRes, minPctRaw, minAgeRaw]) => {
         if (!active) return
         setPctByChild(pctRes?.children || {})
         setMinPct(normalizeMinPresencePct(minPctRaw))
+        setMinAge(normalizeMinAge(minAgeRaw))
       })
       .finally(() => {
         if (active) setPctLoading(false)
@@ -185,9 +171,9 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     () =>
       (family?.children || []).filter((c) => {
         const info = pctByChild[c.id]
-        return isChildEligible(info?.pct, minPct)
+        return isChildEligible(info?.pct, minPct) && !isBelowMinAge(c.birth_date, minAge)
       }),
-    [family, pctByChild, minPct],
+    [family, pctByChild, minPct, minAge],
   )
 
   return (
@@ -258,7 +244,11 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                   const age = ageLabelFromBirthDate(c.birth_date)
                   const sala = getClassroomBadge(c.classroom).rawName
                   const pctInfo = pctByChild[c.id]
-                  const eligible = isChildEligible(pctInfo?.pct, minPct)
+                  const belowAge = isBelowMinAge(c.birth_date, minAge)
+                  const eligible = isChildEligible(pctInfo?.pct, minPct) && !belowAge
+                  const ineligibleReason = belowAge
+                    ? 'Idade abaixo da mínima (' + minAge + ' ano' + (minAge > 1 ? 's' : '') + ')'
+                    : 'Abaixo do mínimo de presença (' + minPct + '%)'
                   return (
                     <div
                       key={c.id}
@@ -294,7 +284,7 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                       </p>
                       {pctLoading ? (
                         <span className="text-[10px] text-muted-foreground">…</span>
-                      ) : pctInfo ? (
+                      ) : !belowAge && pctInfo ? (
                         <span
                           className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
                             eligible
@@ -306,12 +296,20 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                           {pctInfo.pct}% de presença
                           {!eligible && ` — abaixo do mínimo (${minPct}%)`}
                         </span>
+                      ) : belowAge ? (
+                        <span
+                          className="ml-auto inline-flex shrink-0 items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10px] text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900"
+                          title={ineligibleReason}
+                        >
+                          <Baby className="h-2.5 w-2.5" aria-hidden="true" />
+                          {ineligibleReason}
+                        </span>
                       ) : (
                         <span
-                          className="ml-auto inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
-                          title="Sem chamadas lançadas na sala desta criança no ano letivo ativo."
+                          className="ml-auto inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                          title="Nenhuma chamada lançada para esta criança no ano letivo ativo — tratada como elegível"
                         >
-                          sem presença registrada
+                          Sem registro de presença
                         </span>
                       )}
                     </div>
@@ -455,6 +453,7 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                 family={family}
                 eligibleChildren={eligibleChildren}
                 minPresencePct={minPct}
+                minAge={minAge}
                 pctByChild={pctByChild}
                 pctLoading={pctLoading}
                 onClose={() => setLaunchOpen(false)}

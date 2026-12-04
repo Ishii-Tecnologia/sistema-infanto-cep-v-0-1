@@ -18,13 +18,16 @@ import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
 import { isChildEligible, ChildAttendancePct } from '@/services/natalEligibility'
+import { isBelowMinAge } from '@/services/natalAge'
 
 interface NatalLaunchDialogProps {
   family: Family
-  /** Crianças elegíveis (percentual >= mínimo) — a sacolinha é para elas. */
+  /** Crianças elegíveis (percentual >= mínimo E idade >= mínima) — a sacolinha é para elas. */
   eligibleChildren: Child[]
-  /** Mínimo configurado (para o rótulo de não elegíveis). */
+  /** Mínimo de presença configurado (para o rótulo de não elegíveis). */
   minPresencePct: number
+  /** Idade mínima configurada, em anos (0 = sem limite). */
+  minAge: number
   /** Percentuais por child_id (mesma fonte do diálogo da família). */
   pctByChild: Record<string, ChildAttendancePct>
   pctLoading: boolean
@@ -46,6 +49,7 @@ export function NatalLaunchDialog({
   family,
   eligibleChildren,
   minPresencePct,
+  minAge,
   pctByChild,
   pctLoading,
   onClose,
@@ -70,8 +74,26 @@ export function NatalLaunchDialog({
 
   const ineligibleChildren = (family.children || []).filter((c) => {
     const info = pctByChild[c.id]
-    return !isChildEligible(info?.pct, minPresencePct)
+    return !isChildEligible(info?.pct, minPresencePct) || isBelowMinAge(c.birth_date, minAge)
   })
+
+  /** Rótulo do motivo pelo qual a criança está fora da lista de elegíveis. */
+  const ineligibleLabel = (c: Child): string => {
+    if (isBelowMinAge(c.birth_date, minAge)) {
+      return (
+        c.name +
+        ' — idade abaixo da mínima (' +
+        minAge +
+        ' ano' +
+        (minAge > 1 ? 's' : '') +
+        ', ref. 01/03)'
+      )
+    }
+    const info = pctByChild[c.id]
+    return info
+      ? c.name + ' — ' + info.pct + '% de presença — abaixo do mínimo'
+      : c.name + ' — sem presença'
+  }
 
   // Sugestão do primeiro responsável enquanto o usuário não editar o campo
   useEffect(() => {
@@ -184,18 +206,14 @@ export function NatalLaunchDialog({
                     </div>
                     {ineligibleChildren.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-1">
-                        {ineligibleChildren.map((c) => {
-                          const info = pctByChild[c.id]
-                          return (
-                            <span
-                              key={c.id}
-                              className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                            >
-                              {c.name} — {info ? `${info.pct}% de presença` : 'sem presença'}
-                              {info && ' — abaixo do mínimo'}
-                            </span>
-                          )
-                        })}
+                        {ineligibleChildren.map((c) => (
+                          <span
+                            key={c.id}
+                            className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                          >
+                            {ineligibleLabel(c)}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </>

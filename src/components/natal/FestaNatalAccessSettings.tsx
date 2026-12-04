@@ -17,6 +17,9 @@ import {
   FESTA_NATAL_MIN_PRESENCE_PCT_KEY,
   FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT,
   normalizeMinPresencePct,
+  FESTA_NATAL_MIN_AGE_KEY,
+  FESTA_NATAL_MIN_AGE_DEFAULT,
+  normalizeMinAge,
 } from '@/services/natalEligibility'
 import type { UserRole } from '@/types'
 
@@ -29,6 +32,8 @@ export function FestaNatalAccessSettings() {
   const [roles, setRoles] = useState<UserRole[] | null>(null)
   const [minPctInput, setMinPctInput] = useState(String(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT))
   const [minPctSaving, setMinPctSaving] = useState(false)
+  const [minAgeInput, setMinAgeInput] = useState(String(FESTA_NATAL_MIN_AGE_DEFAULT))
+  const [minAgeSaving, setMinAgeSaving] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -48,6 +53,15 @@ export function FestaNatalAccessSettings() {
       })
       .catch(() => {
         if (active) setMinPctInput(String(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT))
+      })
+    // Idade mínima para a sacolinha (0 = sem limite de idade).
+    settingsService
+      .getSetting(FESTA_NATAL_MIN_AGE_KEY)
+      .then((value) => {
+        if (active) setMinAgeInput(String(normalizeMinAge(value)))
+      })
+      .catch(() => {
+        if (active) setMinAgeInput(String(FESTA_NATAL_MIN_AGE_DEFAULT))
       })
     return () => {
       active = false
@@ -87,6 +101,39 @@ export function FestaNatalAccessSettings() {
     }
   }
 
+  /** Persiste a idade mínima digitada (0–17, inteiro; 0 = sem limite). */
+  const handleMinAgeSave = async () => {
+    const parsed = Number(minAgeInput)
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 17) {
+      toast({
+        title: 'Sistema Infanto-CEP',
+        description: 'Informe uma idade entre 0 e 17 (0 = sem limite).',
+        variant: 'destructive',
+      })
+      return
+    }
+    const previous = minAgeInput
+    setMinAgeSaving(true)
+    try {
+      await settingsService.updateSetting(
+        FESTA_NATAL_MIN_AGE_KEY,
+        Math.round(parsed),
+        'Idade mínima (em anos, referência 01/03 do ano corrente) para a criança receber a sacolinha da Festa de Natal; 0 = sem limite',
+      )
+      setMinAgeInput(String(Math.round(parsed)))
+      toast({ title: 'Sistema Infanto-CEP', description: 'Idade mínima salva.' })
+    } catch (err) {
+      setMinAgeInput(previous)
+      toast({
+        title: 'Sistema Infanto-CEP',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setMinAgeSaving(false)
+    }
+  }
+
   const handleToggle = async (role: UserRole, checked: boolean) => {
     if (!roles || role === 'admin') return
     const previous = roles
@@ -123,34 +170,66 @@ export function FestaNatalAccessSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="festa-natal-min-presence">Percentual mínimo de presença (%)</Label>
-          <div className="flex items-center gap-2">
-            <Input
-              id="festa-natal-min-presence"
-              type="number"
-              min={0}
-              max={100}
-              step={1}
-              inputMode="numeric"
-              value={minPctInput}
-              onChange={(e) => setMinPctInput(e.target.value)}
-              className="w-24"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleMinPctSave}
-              disabled={minPctSaving}
-            >
-              {minPctSaving ? 'Salvando...' : 'Salvar percentual'}
-            </Button>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="festa-natal-min-presence">Percentual mínimo de presença (%)</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="festa-natal-min-presence"
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                inputMode="numeric"
+                value={minPctInput}
+                onChange={(e) => setMinPctInput(e.target.value)}
+                className="w-24"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleMinPctSave}
+                disabled={minPctSaving}
+              >
+                {minPctSaving ? 'Salvando...' : 'Salvar percentual'}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Crianças com presença no ano letivo ativo abaixo deste percentual não são elegíveis
+              para a sacolinha. Padrão: {FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT}%.
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Crianças com presença no ano letivo ativo abaixo deste percentual não são elegíveis para
-            a sacolinha. Padrão: {FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT}%.
-          </p>
+          <div className="space-y-1.5">
+            <Label htmlFor="festa-natal-min-age">Idade mínima (anos)</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="festa-natal-min-age"
+                type="number"
+                min={0}
+                max={17}
+                step={1}
+                inputMode="numeric"
+                value={minAgeInput}
+                onChange={(e) => setMinAgeInput(e.target.value)}
+                className="w-24"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleMinAgeSave}
+                disabled={minAgeSaving}
+              >
+                {minAgeSaving ? 'Salvando...' : 'Salvar idade'}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Crianças abaixo desta idade não são elegíveis para a sacolinha. A idade é calculada em
+              01/03 do ano corrente (mesma referência das salas). 0 = sem limite de idade. Padrão:
+              0.
+            </p>
+          </div>
         </div>
         <div className="space-y-3">
           <Label className="text-[11px] font-semibold text-muted-foreground uppercase">
