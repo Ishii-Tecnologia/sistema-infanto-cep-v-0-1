@@ -45,7 +45,10 @@ routerAdd('POST', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
 
   const cutoff = new Date()
   cutoff.setMonth(cutoff.getMonth() - monthsOld)
-  const cutoffIso = cutoff.toISOString()
+  // Mesmo formato de gravação do PocketBase ('YYYY-MM-DD HH:MM:SS...Z'): a
+  // comparação é LEXICAL — 'T' ordena depois de ' ' e deslocaria o limite
+  // dentro do próprio dia do corte.
+  const cutoffIso = cutoff.toISOString().replace('T', ' ')
 
   // --- Biblioteca Infantil e Didática: devolvidos antes da data de corte ---
   // Lotes de 100: busca, apaga o lote, re-busca (offset 0) até não sobrar nada.
@@ -169,7 +172,10 @@ routerAdd('GET', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
 
   const cutoff = new Date()
   cutoff.setMonth(cutoff.getMonth() - monthsOld)
-  const cutoffIso = cutoff.toISOString()
+  // Mesmo formato de gravação do PocketBase ('YYYY-MM-DD HH:MM:SS...Z'): a
+  // comparação é LEXICAL — 'T' ordena depois de ' ' e deslocaria o limite
+  // dentro do próprio dia do corte.
+  const cutoffIso = cutoff.toISOString().replace('T', ' ')
 
   // countRecords na JSVM aceita apenas (collection, filterString) — sem
   // objeto de opções/params (gerava "could not convert ... to dbx.Expression").
