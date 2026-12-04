@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { libraryService } from '@/services/library'
 import { auditLogService } from '@/services/auditLogs'
 import { childService } from '@/services/families'
@@ -48,10 +48,12 @@ import {
   Library,
   Pencil,
   Trash2,
+  ClipboardList,
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { ImageCaptureInput } from '@/components/ImageCaptureInput'
 import DidacticLibrary from '@/components/didactic/DidacticLibrary'
+import LoanReportsDialog from '@/components/library/LoanReportsDialog'
 import { ImageLightbox } from '@/components/ImageLightbox'
 
 export default function LibraryPage() {
@@ -126,6 +128,9 @@ export default function LibraryPage() {
 
   // Foco inicial no campo "Observações do Exemplar" ao abrir a ficha do exemplar
   const copyNotesRef = useRef<HTMLInputElement>(null)
+
+  // Relatórios de empréstimos (por livro e por criança)
+  const [reportsOpen, setReportsOpen] = useState(false)
 
   useEffect(() => {
     loadLibraryData()
@@ -403,21 +408,8 @@ export default function LibraryPage() {
     )
   }
 
-  // Qualquer empréstimo no histórico do livro (ativo, atrasado ou já devolvido).
-  // O livro não pode ser excluído quando existe esse histórico: os registros de
-  // empréstimo precisam ser preservados.
-  const bookHasAnyLoan = (bookId: string): boolean => {
-    const book = books.find((b) => b.id === bookId)
-    const copyIds = new Set((book?.copies || []).map((c) => c.id))
-    return loans.some((l) => copyIds.has(l.copy_id))
-  }
-
   const BOOK_ACTIVE_LOAN_BLOCK_MESSAGE = (title: string) =>
     `O livro "${title}" não pode ser excluído enquanto houver empréstimo ativo. Registre a devolução do exemplar antes de excluir a obra do acervo.`
-
-  const BOOK_LOAN_HISTORY_BLOCK_MESSAGE = (title: string) =>
-    `O livro "${title}" não pode ser excluído porque possui histórico de empréstimos. ` +
-    'Os registros de empréstimo (mesmo os já devolvidos) precisam ser preservados para manter o histórico da biblioteca.'
 
   const handleRequestDeleteBook = (book: Book) => {
     if (bookHasActiveLoan(book.id)) {
@@ -428,14 +420,8 @@ export default function LibraryPage() {
       })
       return
     }
-    if (bookHasAnyLoan(book.id)) {
-      toast({
-        title: 'Exclusão não permitida',
-        description: BOOK_LOAN_HISTORY_BLOCK_MESSAGE(book.title),
-        variant: 'destructive',
-      })
-      return
-    }
+    // Empréstimos já devolvidos no histórico NÃO bloqueiam: a exclusão leva o
+    // livro, os exemplares e o histórico devolvido junto (cascata, migração 0035).
     setDeleteBookTarget(book)
   }
 
@@ -454,15 +440,6 @@ export default function LibraryPage() {
       toast({
         title: 'Exclusão não permitida',
         description: BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title),
-        variant: 'destructive',
-      })
-      setDeleteBookTarget(null)
-      return
-    }
-    if (bookHasAnyLoan(book.id)) {
-      toast({
-        title: 'Exclusão não permitida',
-        description: BOOK_LOAN_HISTORY_BLOCK_MESSAGE(book.title),
         variant: 'destructive',
       })
       setDeleteBookTarget(null)
@@ -487,11 +464,10 @@ export default function LibraryPage() {
       loadLibraryData()
     } catch (err: any) {
       if (checkAuthAndHandleExpired(err)) return
+      // Bloqueio em tela: só empréstimo ativo impede a exclusão (devolvidos não bloqueiam)
       const blockMessage = bookHasActiveLoan(book.id)
         ? BOOK_ACTIVE_LOAN_BLOCK_MESSAGE(book.title)
-        : bookHasAnyLoan(book.id)
-          ? BOOK_LOAN_HISTORY_BLOCK_MESSAGE(book.title)
-          : null
+        : null
       const technicalMessage = getErrorMessage(err)
       const isRelationError =
         typeof technicalMessage === 'string' &&
@@ -625,6 +601,12 @@ export default function LibraryPage() {
       })),
   )
 
+  // Mapa id -> título usado pelos relatórios (empréstimos referenciam exemplares)
+  const booksTitleById = useMemo(
+    () => Object.fromEntries(books.map((b) => [b.id, b.title])),
+    [books],
+  )
+
   const filteredBooks = books.filter(
     (b) =>
       b.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -675,6 +657,16 @@ export default function LibraryPage() {
             </div>
 
             <div className="flex items-center gap-2">
+              <Button
+                onClick={() => setReportsOpen(true)}
+                variant="outline"
+                className="gap-1.5"
+                aria-label="Abrir relatórios de empréstimos da biblioteca"
+              >
+                <ClipboardList className="h-4 w-4" />
+                Relatórios
+              </Button>
+
               <Button
                 onClick={() => setLoanOpen(true)}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white"
@@ -1492,10 +1484,14 @@ export default function LibraryPage() {
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="py-2 text-xs text-slate-700 dark:text-slate-300">
+              <div className="py-2 text-xs text-slate-700 dark:text-slate-300 space-y-2">
                 <p className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-rose-800 dark:text-rose-300 font-semibold flex items-center gap-1.5">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   Esta ação é irreversível. Deseja realmente confirmar a exclusão?
+                </p>
+                <p className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px]">
+                  Os exemplares deste livro e os registros de empréstimos já devolvidos do histórico
+                  também serão removidos. Empréstimos ainda ativos impedem a exclusão.
                 </p>
               </div>
 
@@ -1586,6 +1582,15 @@ export default function LibraryPage() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
+
+          {/* Modal: Relatórios de Empréstimos (por livro e por criança) */}
+          <LoanReportsDialog
+            open={reportsOpen}
+            onOpenChange={setReportsOpen}
+            loans={loans}
+            booksTitleById={booksTitleById}
+            children={children}
+          />
         </>
       )}
     </div>

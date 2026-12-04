@@ -1,16 +1,16 @@
 import pb from '@/lib/pocketbase/client'
-import { Book, BookCopy, BookLoan, LoanStatus } from '@/types'
+import { Book, BookCopy, BookLoan } from '@/types'
 
 /**
- * Erro lançado quando o livro possui QUALQUER empréstimo no histórico (ativo,
- * atrasado ou já devolvido). A mensagem já vem pronta em português para exibição
- * direta na tela, no mesmo padrão do bloqueio de empréstimo ativo.
+ * Erro lançado quando o livro possui empréstimo ainda NÃO devolvido (ativo ou
+ * atrasado). A mensagem já vem pronta em português para exibição direta na tela.
+ * Empréstimos já devolvidos no histórico NÃO bloqueiam a exclusão.
  */
 export class BookLoanHistoryError extends Error {
   constructor(bookTitle: string) {
     super(
-      `O livro "${bookTitle}" não pode ser excluído porque possui histórico de empréstimos. ` +
-        'Os registros de empréstimo (mesmo os já devolvidos) precisam ser preservados para manter o histórico da biblioteca.',
+      `O livro "${bookTitle}" não pode ser excluído enquanto houver empréstimo ativo. ` +
+        'Registre a devolução do exemplar antes de excluir a obra do acervo.',
     )
     this.name = 'BookLoanHistoryError'
   }
@@ -255,14 +255,15 @@ export const libraryService = {
   },
 
   /**
-   * Exclui o livro do acervo quando não há nenhum empréstimo vinculado.
+   * Exclui o livro do acervo quando não há empréstimo ATIVO vinculado.
    *
-   * 1. Se existe QUALQUER empréstimo no histórico (ativo, atrasado ou devolvido)
+   * 1. Se existe empréstimo ainda não devolvido (status 'active' ou 'overdue')
    *    para qualquer exemplar do livro, bloqueia com BookLoanHistoryError
-   *    (mensagem amigável) — os registros de empréstimo são preservados.
-   * 2. Caso contrário, apaga o livro: os exemplares são removidos em cascata
-   *    pela relação book_copies.book_id (migração 0035), sem tocar em dados de
-   *    empréstimo (que não existem neste ponto).
+   *    (mensagem amigável) — a devolução deve ser registrada primeiro.
+   * 2. Caso contrário, apaga o livro: exemplares e eventuais empréstimos já
+   *    devolvidos do histórico são removidos em cascata pelas relações
+   *    book_copies.book_id e book_loans.copy_id (migração 0035) — o usuário
+   *    confirmou que apagar o histórico devolvido junto é aceitável.
    */
   async deleteBook(id: string): Promise<boolean> {
     // Busca o título uma única vez para mensagens de bloqueio amigáveis
@@ -275,7 +276,7 @@ export const libraryService = {
       return true
     }
 
-    // Empréstimos vinculados a qualquer exemplar do livro (qualquer status)
+    // Empréstimos vinculados a qualquer exemplar do livro
     const copies = await pb.collection('book_copies').getFullList<BookCopy>({
       filter: `book_id = "${id}"`,
       fields: 'id',
@@ -284,7 +285,7 @@ export const libraryService = {
     if (copies.length > 0) {
       const loansFilter = copies.map((c) => `copy_id = "${c.id}"`).join(' || ')
       const relatedLoans = await pb.collection('book_loans').getFullList<BookLoan>({
-        filter: loansFilter,
+        filter: `(${loansFilter}) && (status = "active" || status = "overdue")`,
         fields: 'id',
       })
       if (relatedLoans.length > 0) {
@@ -292,7 +293,8 @@ export const libraryService = {
       }
     }
 
-    // Sem empréstimos: a cascata da migração 0035 remove os exemplares junto
+    // Sem empréstimo ativo: a cascata da migração 0035 remove exemplares (e o
+    // histórico já devolvido, se houver) junto com o livro
     await pb.collection('books').delete(id)
     return true
   },
@@ -383,4 +385,9 @@ export const libraryService = {
 
     return updatedLoan
   },
+}
+
+/** Empréstimo pendente: ainda não devolvido ('active') ou vencido ('overdue'). */
+export function isLoanPending(loan: Pick<BookLoan, 'status'>): boolean {
+  return loan.status === 'active' || loan.status === 'overdue'
 }
