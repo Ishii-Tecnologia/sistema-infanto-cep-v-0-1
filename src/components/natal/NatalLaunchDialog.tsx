@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Camera, Image as ImageIcon, Gift, Lock, Percent, Baby } from 'lucide-react'
+import { Camera, Image as ImageIcon, Gift, Lock, Percent, Baby, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -27,6 +27,10 @@ interface NatalLaunchDialogProps {
   minPresencePct: number
   /** Percentuais por child_id (mesma fonte do diálogo da família). */
   pctByChild: Record<string, ChildAttendancePct>
+  /** Idade Mín. da Sala A e data de referência — para a isenção por idade. */
+  salaAMinAge: number
+  /** Data de referência (dd/mm) das idades — vem do diálogo da família. */
+  ageRef: { dd: number; mm: number }
   pctLoading: boolean
   onClose: () => void
   onSaved: () => void
@@ -47,6 +51,8 @@ export function NatalLaunchDialog({
   eligibleChildren,
   minPresencePct,
   pctByChild,
+  salaAMinAge,
+  ageRef,
   pctLoading,
   onClose,
   onSaved,
@@ -68,7 +74,9 @@ export function NatalLaunchDialog({
   const { allowed, loading: accessLoading } = useFestaNatalAccess()
   const blocked = !accessLoading && !allowed
 
+  // Mesma regra do diálogo da família: isenta por idade NUNCA é ineligível.
   const ineligibleChildren = (family.children || []).filter((c) => {
+    if (isChildAgeExempt(c.birth_date, salaAMinAge, ageRef.dd, ageRef.mm)) return false
     const info = pctByChild[c.id]
     return !isChildEligible(info?.pct, minPresencePct)
   })
@@ -173,18 +181,35 @@ export function NatalLaunchDialog({
                       )}
                       {eligibleChildren.map((c) => {
                         const info = pctByChild[c.id]
+                        // Mesma prioridade de selos do diálogo da família:
+                        // isenta por idade > percentual.
+                        const exempt = isChildAgeExempt(
+                          c.birth_date,
+                          salaAMinAge,
+                          ageRef.dd,
+                          ageRef.mm,
+                        )
                         return (
                           <span
                             key={c.id}
                             className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900"
+                            title={
+                              exempt
+                                ? `Isenta por idade — nova demais para frequentar a Sala A (idade mín. ${salaAMinAge} anos, ref. ${String(ageRef.dd).padStart(2, '0')}/${String(ageRef.mm).padStart(2, '0')})`
+                                : undefined
+                            }
                           >
                             <Baby className="h-3 w-3" aria-hidden="true" />
                             {c.name}
-                            {info && (
-                              <span className="inline-flex items-center text-[10px]">
-                                <Percent className="h-2.5 w-2.5" aria-hidden="true" />
-                                {info.pct}%
-                              </span>
+                            {exempt ? (
+                              <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                            ) : (
+                              info && (
+                                <span className="inline-flex items-center text-[10px]">
+                                  <Percent className="h-2.5 w-2.5" aria-hidden="true" />
+                                  {info.pct}%
+                                </span>
+                              )
                             )}
                           </span>
                         )

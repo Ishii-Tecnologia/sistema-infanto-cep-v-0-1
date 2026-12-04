@@ -50,11 +50,13 @@ interface NatalFamilyDialogProps {
  * ampliado usado no cadastro de famílias (ImageLightbox), que funciona sobre
  * modal Radix (pointer-events-auto no root).
  *
- * Elegibilidade da sacolinha: a criança só é ELEGÍVEL quando o percentual de
- * presença no ano letivo ATIVO (rota server /ceps/natal-attendance-pct) atinge
- * o mínimo configurado em system_settings (festa_natal_min_presence_pct,
- * default 70%). Crianças não elegíveis aparecem com selo "X% de presença —
- * abaixo do mínimo" e o NatalLaunchDialog recebe apenas as elegíveis.
+ * Elegibilidade da sacolinha: ELEGÍVEL = ISENTA por idade (idade — na data de
+ * referência configurada — menor que a Idade Mín. da Sala A) OU percentual de
+ * presença no ano letivo ATIVO (rota server /ceps/natal-attendance-pct) >= o
+ * mínimo configurado em system_settings (festa_natal_min_presence_pct,
+ * default 70%). O percentual só é critério para quem NÃO é isento por idade.
+ * Crianças não elegíveis aparecem com selo "X% de presença — abaixo do mínimo"
+ * e o NatalLaunchDialog recebe apenas as elegíveis.
  *
  * Quando canLaunch é false, a ficha abre em modo somente visualização: o botão
  * de lançar é substituído por um aviso discreto ("Somente visualização") e o
@@ -77,15 +79,17 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   const [pctByChild, setPctByChild] = useState<Record<string, ChildAttendancePct>>({})
   /** Mínimo configurado em Configurações (default 70). */
   const [minPct, setMinPct] = useState<number>(FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT)
-  /** Idade Mín. da Sala A e data de referência (dd/mm) das idades. */
-  const [salaAMinAge, setSalaAMinAge] = useState<number>(0)
+  /** Data de referência (dd/mm) para o cálculo das idades. */
   const [ageRef, setAgeRef] = useState<{ dd: number; mm: number }>(() =>
     parseAgeReferenceDate(AGE_REFERENCE_DATE_DEFAULT),
   )
   const [pctLoading, setPctLoading] = useState(false)
   const { hasRole } = useAuth()
-  // Faixas etárias configuradas em Configurações (Idade Mín. da Sala A).
+  // Idade Mín. da Sala A — faixas etárias configuradas em Configurações
+  // (card "Configuração de Salas e Faixas Etárias"). Derivado (não estado):
+  // acompanha a configuração sem precisar de sincronização.
   const { classrooms } = useAcademic()
+  const salaAMinAge = classrooms.find((c) => c.id === 'A')?.minAge ?? 0
   // Excluir lançamento: só admin autorizado (some no modo somente visualização).
   const canDeleteEntrega = canLaunch && hasRole(['admin'])
   const familyId = family?.id
@@ -294,6 +298,15 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                       </p>
                       {pctLoading ? (
                         <span className="text-[10px] text-muted-foreground">…</span>
+                      ) : ageExempt ? (
+                        // Ordem dos selos: isenta por idade > percentual > sem registro
+                        <span
+                          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900"
+                          title={`Isenta por idade — nova demais para frequentar a Sala A (idade mín. ${salaAMinAge} anos, ref. ${String(ageRef.dd).padStart(2, '0')}/${String(ageRef.mm).padStart(2, '0')})`}
+                        >
+                          <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                          Isenta por idade
+                        </span>
                       ) : pctInfo ? (
                         <span
                           className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
@@ -305,14 +318,6 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                           <Percent className="h-2.5 w-2.5" aria-hidden="true" />
                           {pctInfo.pct}% de presença
                           {!eligible && ` — abaixo do mínimo (${minPct}%)`}
-                        </span>
-                      ) : ageExempt ? (
-                        <span
-                          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900"
-                          title={`Isenta por idade — nova demais para frequentar a Sala A (idade mín. ${salaAMinAge} anos, ref. ${AGE_REFERENCE_DATE_DEFAULT})`}
-                        >
-                          <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
-                          Isenta por idade
                         </span>
                       ) : (
                         <span
@@ -464,6 +469,8 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                 eligibleChildren={eligibleChildren}
                 minPresencePct={minPct}
                 pctByChild={pctByChild}
+                salaAMinAge={salaAMinAge}
+                ageRef={ageRef}
                 pctLoading={pctLoading}
                 onClose={() => setLaunchOpen(false)}
                 onSaved={() => {
