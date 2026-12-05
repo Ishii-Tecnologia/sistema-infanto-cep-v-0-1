@@ -262,35 +262,54 @@ onRecordUpdate((e) => {
   }
 
   // Transação: restituição do acervo + fechamento + solicitação 'devolvida'.
+  //
+  // Igual à aprovação: TODO o trabalho é feito por UPDATE SQL direto dentro da
+  // transação. txApp.save(book) em didactic_books é desfeito pelo hook
+  // onRecordUpdate acima (restaura total/available pelo original em qualquer
+  // save via app) — foi exatamente por isso que o livro devolvido nunca
+  // voltava ao acervo. e rec/save(rec) aqui seria regravado pelo fluxo externo
+  // depois de e.next(), apagando return_date quando o 'rec' do PATCH já veio
+  // sem ele.
   $app.runInTransaction(function (txApp) {
     const book = txApp.findRecordById('didactic_books', rec.getString('book_id'))
     const available = book.getInt('available_copies')
     const total = book.getInt('total_copies')
     const quantity = rec.getInt('quantity')
     const restored = Math.min(available + quantity, total)
-    book.set('available_copies', restored)
-    txApp.save(book)
 
-    rec.set('status', 'devolvido')
-    rec.set('return_date', new Date().toISOString())
-    txApp.save(rec)
+    txApp
+      .db()
+      .newQuery('UPDATE didactic_books SET available_copies = {:a} WHERE id = {:id}')
+      .bind({ a: restored, id: book.id })
+      .execute()
+
+    txApp
+      .db()
+      .newQuery('UPDATE didactic_loans SET status = {:s}, return_date = {:d} WHERE id = {:id}')
+      .bind({ s: 'devolvido', d: new Date().toISOString(), id: rec.id })
+      .execute()
 
     const requestId = rec.getString('request_id')
     if (requestId) {
       try {
         const reqRec = txApp.findRecordById('didactic_requests', requestId)
         if (reqRec.getString('status') === 'aprovada') {
-          reqRec.set('status', 'devolvida')
-          txApp.save(reqRec)
+          txApp
+            .db()
+            .newQuery('UPDATE didactic_requests SET status = {:s} WHERE id = {:id}')
+            .bind({ s: 'devolvida', id: reqRec.id })
+            .execute()
         }
       } catch (err) {
         console.error('Falha ao marcar solicitação como devolvida:', err)
       }
     }
   })
-  // A transação já persistiu tudo; o e.next() abaixo regrava os mesmos valores
-  // (idempotente) e completa o fluxo padrão do PocketBase.
-  e.next()
+  // A transação já persistiu TUDO (status, return_date, acervo, solicitação).
+  // O fluxo externo do PocketBase NÃO é continuado (return sem e.next()), pelo
+  // mesmo motivo da aprovação: regravar o PATCH por cima desfaria return_date
+  // e o fechamento gravados pela transação.
+  return
 }, 'didactic_loans')
 
 // ---------------------------------------------------------------------------
