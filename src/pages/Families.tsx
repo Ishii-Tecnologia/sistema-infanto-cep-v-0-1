@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { familyService, guardianService, childService } from '@/services/families'
 import { photoDisplayUrl } from '@/services/photos'
 import { auditLogService } from '@/services/auditLogs'
@@ -350,6 +350,33 @@ export default function FamiliesPage() {
     }
   }
 
+  // Atualiza SÓ esta família na lista em memória (sem recarregar todas).
+  // Família fora do escopo do operador sai da lista, como após um recarregamento.
+  const refreshFamilyInList = async (familyId: string) => {
+    try {
+      const fresh = await familyService.getForList(familyId)
+      setFamilies((prev) => {
+        const index = prev.findIndex((f) => f.id === familyId)
+        let next: Family[]
+        if (!fresh) {
+          next = prev.filter((f) => f.id !== familyId)
+        } else if (index === -1) {
+          next = [...prev, fresh]
+        } else {
+          next = prev.map((f) => (f.id === familyId ? fresh : f))
+        }
+        // Mantém a ordenação por nome de referência (como vem do banco)
+        return [...next].sort((a, b) =>
+          a.reference_name < b.reference_name ? -1 : a.reference_name > b.reference_name ? 1 : 0,
+        )
+      })
+    } catch (err) {
+      console.error('Erro ao atualizar família na lista:', err)
+      // Falha ao reler só este registro: recarrega a lista inteira como fallback
+      await loadFamilies()
+    }
+  }
+
   const handleOpenWizard = () => {
     setEditingFamily(null)
     setCurrentStep(1)
@@ -452,6 +479,7 @@ export default function FamiliesPage() {
 
     try {
       setSaving(true)
+      let savedId: string
       if (editingFamily) {
         await familyService.updateComplete(
           editingFamily.id,
@@ -459,17 +487,19 @@ export default function FamiliesPage() {
           wizardGuardians.map(({ uid, phoneManuallyEdited, ...g }) => g),
           wizardChildren,
         )
+        savedId = editingFamily.id
         toast({
           title: 'Ficha atualizada com sucesso!',
           description:
             'As informações da família, responsáveis e crianças foram salvas no Sistema Infanto-CEP.',
         })
       } else {
-        await familyService.create(
+        const created = await familyService.create(
           wizardFamily,
           wizardGuardians.map(({ uid, phoneManuallyEdited, ...g }) => g),
           wizardChildren,
         )
+        savedId = created.id
         toast({
           title: 'Família cadastrada com sucesso!',
           description:
@@ -478,7 +508,7 @@ export default function FamiliesPage() {
       }
       setWizardOpen(false)
       setSelectedFamily(null)
-      loadFamilies()
+      await refreshFamilyInList(savedId)
     } catch (err: any) {
       if (checkAuthAndHandleExpired(err)) return
       toast({
@@ -528,7 +558,8 @@ export default function FamiliesPage() {
       setDeleteModalOpen(false)
       setFamilyToDelete(null)
       setSelectedFamily(null)
-      await loadFamilies()
+      const deletedId = familyToDelete.id
+      setFamilies((prev) => prev.filter((f) => f.id !== deletedId))
     } catch (err: any) {
       if (checkAuthAndHandleExpired(err)) return
       toast({
@@ -611,13 +642,18 @@ export default function FamiliesPage() {
   }
 
   // Filtragem de famílias (busca compartilhada em src/lib/familySearch.ts)
-  const filteredFamilies = families.filter((f) => {
-    const matchesSearch = familyMatchesSearch(f, search)
+  // Memoizado: digitar na busca só refiltra a lista já carregada (sem rede).
+  const filteredFamilies = useMemo(
+    () =>
+      families.filter((f) => {
+        const matchesSearch = familyMatchesSearch(f, search)
 
-    if (classroomFilter === 'all') return matchesSearch
-    const hasClassroom = (f.children || []).some((c) => c.classroom === classroomFilter)
-    return matchesSearch && hasClassroom
-  })
+        if (classroomFilter === 'all') return matchesSearch
+        const hasClassroom = (f.children || []).some((c) => c.classroom === classroomFilter)
+        return matchesSearch && hasClassroom
+      }),
+    [families, search, classroomFilter],
+  )
 
   // Alunos em DESTAQUE quando o filtro de sala está aplicado: apenas as
   // crianças da sala indicada aparecem na ficha (card e modal), para o usuário

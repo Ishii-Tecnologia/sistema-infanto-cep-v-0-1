@@ -205,18 +205,17 @@ export const familyService = {
     const scopeValue = scope ?? getClassroomScope(pb.authStore.record as any)
     const childFilter = classroomScopeToChildFilter(scopeValue)
 
-    const childrenPromise = pb.collection('children').getFullList<Child>({
-      sort: 'name',
-      ...(childFilter ? { filter: childFilter } : {}),
-    })
-
-    const families = await pb.collection('families').getFullList<Family>({
-      sort: 'reference_name',
-    })
-
-    const [guardians, children] = await Promise.all([
+    // As três consultas são independentes: rodam em paralelo (antes, responsáveis
+    // esperavam a lista de famílias terminar).
+    const [families, guardians, children] = await Promise.all([
+      pb.collection('families').getFullList<Family>({
+        sort: 'reference_name',
+      }),
       pb.collection('guardians').getFullList<Guardian>(),
-      childrenPromise,
+      pb.collection('children').getFullList<Child>({
+        sort: 'name',
+        ...(childFilter ? { filter: childFilter } : {}),
+      }),
     ])
 
     const guardianMap = new Map<string, Guardian[]>()
@@ -240,6 +239,31 @@ export const familyService = {
         guardians: guardianMap.get(f.id) || [],
         children: childMap.get(f.id) || [],
       }))
+  },
+
+  /**
+   * Carrega UMA família no mesmo formato de getAll (crianças filtradas pelo
+   * escopo de sala e ordenadas por nome). Devolve null quando a família não
+   * está no escopo do operador. Usada para atualizar só o registro alterado na
+   * lista em memória, sem recarregar todas as famílias.
+   */
+  async getForList(id: string, scope?: ClassroomScope): Promise<Family | null> {
+    const scopeValue = scope ?? getClassroomScope(pb.authStore.record as any)
+    const childFilter = classroomScopeToChildFilter(scopeValue)
+
+    const [family, guardians, children] = await Promise.all([
+      pb.collection('families').getOne<Family>(id),
+      pb.collection('guardians').getFullList<Guardian>({
+        filter: `family_id = "${id}"`,
+      }),
+      pb.collection('children').getFullList<Child>({
+        sort: 'name',
+        filter: childFilter ? `family_id = "${id}" && ${childFilter}` : `family_id = "${id}"`,
+      }),
+    ])
+
+    if (!familyInScope(scopeValue, children)) return null
+    return { ...family, guardians, children }
   },
 
   async getById(id: string): Promise<Family> {
