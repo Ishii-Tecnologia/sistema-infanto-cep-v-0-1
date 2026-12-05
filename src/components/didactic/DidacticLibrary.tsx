@@ -104,6 +104,9 @@ export const DidacticLibrary: React.FC<{ className?: string }> = ({ className })
   const { toast } = useToast()
 
   const isManagerReal = hasRole(['bibliotecario', 'dirigente']) // papel real do banco
+  // Seletor "Visualizar como" só faz sentido para Admin/Dirigente; para o
+  // Bibliotecário (que só opera como bibliotecário) não há troca de visão.
+  const canSwitchView = hasRole(['admin', 'dirigente'])
 
   // Seletor de perfil no cabeçalho: gestão pode enxergar como professor.
   const [profile, setProfile] = useState<LibraryProfile>(
@@ -390,7 +393,7 @@ export const DidacticLibrary: React.FC<{ className?: string }> = ({ className })
             </p>
           </div>
         </div>
-        {isManagerReal && (
+        {canSwitchView && (
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">Visualizar como:</span>
             <Select value={viewProfile} onValueChange={(v) => setProfile(v as LibraryProfile)}>

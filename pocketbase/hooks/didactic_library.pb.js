@@ -149,11 +149,12 @@ onRecordUpdate((e) => {
 
   // APROVAÇÃO — transação: débito de estoque + criação do empréstimo.
   //
-  // IMPORTANTE: decided_at e loan_id só podem ser gravados DENTRO da
-  // transação (txApp.save(recTx)) — nunca por mutação no objeto 'rec' fora
-  // dela (o fluxo externo do PocketBase regravaria o registro do PATCH e
-  // desfaria a mutação) e nunca por UPDATE SQL em didactic_requests
-  // (dispararia este mesmo hook de novo, antes da hora).
+  // IMPORTANTE: dentro da transação NADA é gravado por txApp.save no registro
+  // da solicitação — save via app re-entra neste hook (com e.auth = nil) e o
+  // guard de papel abaixo aborta a transação inteira com ForbiddenError.
+  // status/loan_id/decided_at são gravados por UPDATE SQL direto (não dispara
+  // hooks). E o fluxo externo não é continuado (return sem e.next()), para o
+  // PATCH original não regravar o registro por cima da transação.
   let savedLoanId = ''
   $app.runInTransaction(function (txApp) {
     // Recarrega o registro: o 'rec' do callback pode estar desatualizado em
@@ -208,9 +209,20 @@ onRecordUpdate((e) => {
     txApp.save(loanRec)
 
     // Vínculo + decisão gravados no PRÓPRIO registro, dentro da transação.
-    recTx.set('loan_id', loanRec.id)
-    recTx.set('decided_at', now.toISOString())
-    txApp.save(recTx)
+    //
+    // ATENÇÃO: aqui NÃO se usa txApp.save(recTx). O save via app dispara de
+    // novo este hook de update de didactic_requests — agora com e.auth = nil
+    // (save interno) — e o guard de papel acima derruba a transação inteira
+    // com ForbiddenError: nada persiste e o fluxo externo grava só o PATCH
+    // (status 'aprovada' sem loan_id/decided_at — o bug do vínculo perdido).
+    // SQL direto, como no débito do acervo, não dispara hooks.
+    txApp
+      .db()
+      .newQuery(
+        "UPDATE didactic_requests SET status = 'aprovada', loan_id = {:lid}, decided_at = {:d} WHERE id = {:id}",
+      )
+      .bind({ lid: loanRec.id, d: now.toISOString(), id: recTx.id })
+      .execute()
     savedLoanId = loanRec.id
   })
   // A transação já persistiu TUDO (status, decided_at, loan_id). O fluxo
