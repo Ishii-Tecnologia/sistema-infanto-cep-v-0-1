@@ -965,7 +965,7 @@ export default function YearHolidaysPanel({
             <div>
               <CardTitle className="text-base font-bold flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-indigo-600" />
-                Ano Letivo {selectedYearNum} e Janelas de Feriados
+                Ano Letivo e Janelas de Feriados
                 {selectedAnoLetivoRecord?.replicado_de && (
                   <Badge
                     variant="outline"
