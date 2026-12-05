@@ -9,6 +9,7 @@ import {
   classifyClassroomByBirthDate,
   formatClassroomAgeRange,
   formatDate,
+  getChildClassroomBadge,
   getClassroomBadge,
 } from '@/lib/academic'
 import { useAcademic } from '@/contexts/AcademicContext'
@@ -835,8 +836,12 @@ export default function FamiliesPage() {
                     ? childrenInFilteredClassroom(fam)
                     : fam.children || []
                   ).map((c) => {
-                    const badge = getClassroomBadge(c.classroom, classrooms)
                     const age = calculateAge(c.birth_date)
+                    const badge = getChildClassroomBadge(
+                      c.classroom,
+                      c.birth_date ? age : null,
+                      classrooms,
+                    )
                     const isFilteredChild = classroomFilterActive
                     return (
                       <div
@@ -857,7 +862,7 @@ export default function FamiliesPage() {
                                 setLightboxImage({
                                   src: photoSrc,
                                   title: c.name,
-                                  description: `Sala ${c.classroom} • ${age} anos`,
+                                  description: `${badge.isPre ? badge.name : `Sala ${c.classroom}`} • ${age} anos`,
                                 })
                               }
                             }}
@@ -893,7 +898,7 @@ export default function FamiliesPage() {
                             variant="outline"
                             className={`text-[10px] px-1.5 py-0 ${badge.color}`}
                           >
-                            {c.classroom}
+                            {badge.isPre ? badge.name : c.classroom}
                           </Badge>
                         </div>
                       </div>
@@ -1082,8 +1087,12 @@ export default function FamiliesPage() {
                       ? childrenInFilteredClassroom(selectedFamily)
                       : selectedFamily.children || []
                     ).map((c) => {
-                      const badge = getClassroomBadge(c.classroom, classrooms)
                       const age = calculateAge(c.birth_date)
+                      const badge = getChildClassroomBadge(
+                        c.classroom,
+                        c.birth_date ? age : null,
+                        classrooms,
+                      )
                       return (
                         <div
                           key={c.id}
@@ -1543,7 +1552,11 @@ export default function FamiliesPage() {
 
                 {wizardChildren.map((child, index) => {
                   const calculatedAge = calculateAge(child.birth_date)
-                  const badge = getClassroomBadge(child.classroom, classrooms)
+                  const badge = getChildClassroomBadge(
+                    child.classroom,
+                    child.birth_date ? calculatedAge : null,
+                    classrooms,
+                  )
 
                   return (
                     <div
@@ -1558,7 +1571,7 @@ export default function FamiliesPage() {
                         <div className="flex items-center gap-2">
                           <Badge variant="outline" className={`text-xs ${badge.color}`}>
                             {badge.name}
-                            {child.birth_date ? ` (${calculatedAge} anos)` : ''}
+                            {child.birth_date && !badge.isPre ? ` (${calculatedAge} anos)` : ''}
                           </Badge>
                           {wizardChildren.length > 1 && (
                             <Button
@@ -1767,8 +1780,12 @@ export default function FamiliesPage() {
                   </p>
                   <div className="space-y-1.5">
                     {wizardChildren.map((c, i) => {
-                      const badge = getClassroomBadge(c.classroom, classrooms)
                       const age = calculateAge(c.birth_date)
+                      const badge = getChildClassroomBadge(
+                        c.classroom,
+                        c.birth_date ? age : null,
+                        classrooms,
+                      )
                       return (
                         <div
                           key={i}

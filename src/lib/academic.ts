@@ -129,6 +129,29 @@ export function formatClassroomAgeRange(minAge: number, maxAge: number): string 
 }
 
 /**
+ * Rótulo da sala exibido ao usuário. Criança com idade inferior à Idade Mín. da Sala A
+ * (menor faixa configurada) fica na "Pré" e o rótulo vira "Pré <idade>". Com idade null
+ * (sem data de nascimento) usa a sala gravada, como antes.
+ */
+export function getChildClassroomBadge(
+  classroomId: ClassroomId,
+  age: number | null,
+  customClassrooms?: ClassroomInfo[],
+) {
+  const rooms = customClassrooms && customClassrooms.length > 0 ? customClassrooms : CLASSROOMS
+  const minAgeA = rooms.find((c) => c.id === 'A')?.minAge
+  if (age !== null && minAgeA !== undefined && age < minAgeA) {
+    return {
+      name: `Pré ${age}`,
+      rawName: 'Pré',
+      color: 'bg-pink-100 text-pink-800 border-pink-300 dark:bg-pink-950 dark:text-pink-300',
+      isPre: true,
+    }
+  }
+  return { ...getClassroomBadge(classroomId, customClassrooms), isPre: false }
+}
+
+/**
  * Nomes e cores das salas (aceita lista de salas customizadas para refletir rótulos dinâmicos)
  */
 export function getClassroomBadge(classroomId: ClassroomId, customClassrooms?: ClassroomInfo[]) {
