@@ -20,14 +20,18 @@
 //
 // NOTA 2: a JSVM do PocketBase v0.36 NÃO aceita objeto de opções/params em
 // findRecordsByFilter/countRecords — o parâmetro bindado vem como [object
-// Object] e falha com "could not convert ... to dbx.Expression". Os filtros
-// são montados por INTERPOLAÇÃO DIRETA (o valor do corte é gerado aqui no
-// servidor via toISOString(), nunca vem do cliente, e é uma data ISO — não há
-// risco de injeção).
+// Object] e falha com "could not convert ... to dbx.Expression". Também NÃO
+// aceita countRecords(collection, filterString) nesta versão (o mesmo erro
+// ocorre mesmo com filtro interpolado como string). TODA a contagem é feita
+// com findRecordsByFilter(collection, filterString, sort, limit, offset) em
+// LOTES de 100, incrementando o offset até vir um lote menor que 100. Os
+// filtros são montados por INTERPOLAÇÃO DIRETA (o valor do corte é gerado
+// aqui no servidor via toISOString(), nunca vem do cliente, e é uma data
+// ISO — não há risco de injeção).
 //
-// NOTA 3: a deleção processa em LOTES de 100 (offset 0, re-consulta após cada
-// lote) — nunca mais de 100 registros em memória, mesmo padrão do expurgo de
-// logs (audit_deletion.pb.js).
+// NOTA 3: a deleção também processa em LOTES de 100 (offset 0, re-consulta
+// após cada lote) — nunca mais de 100 registros em memória, mesmo padrão do
+// expurgo de logs (audit_deletion.pb.js).
 
 routerAdd('POST', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
   const authRecord = e.auth
@@ -177,27 +181,43 @@ routerAdd('GET', '/backend/v1/infanto-cep/expurgo-movimentacoes', (e) => {
   // dentro do próprio dia do corte.
   const cutoffIso = cutoff.toISOString().replace('T', ' ')
 
-  // countRecords na JSVM aceita apenas (collection, filterString) — sem
-  // objeto de opções/params (gerava "could not convert ... to dbx.Expression").
-  let bookCount = 0
-  try {
-    bookCount = e.app.countRecords(
-      'book_loans',
-      'status = "returned" && return_date != "" && return_date < "' + cutoffIso + '"',
-    )
-  } catch (err) {
-    console.error('Falha ao contar book_loans para expurgo:', err)
+  // Contagem em LOTES de 100 via findRecordsByFilter (só leitura, paginação
+  // por offset é estável). countRecords NÃO é aceito nesta versão da JSVM,
+  // nem com filtro interpolado como string (gerava "could not convert
+  // [object Object] to dbx.Expression").
+  const COUNT_BATCH_SIZE = 100
+  const countByBatches = (collection, filter) => {
+    let count = 0
+    let offset = 0
+    for (;;) {
+      let batch = []
+      try {
+        batch = e.app.findRecordsByFilter(
+          collection,
+          filter,
+          '-return_date',
+          COUNT_BATCH_SIZE,
+          offset,
+        )
+      } catch (err) {
+        console.error('Falha ao contar ' + collection + ' para expurgo:', err)
+        return 0
+      }
+      count += batch.length
+      if (batch.length < COUNT_BATCH_SIZE) break
+      offset += COUNT_BATCH_SIZE
+    }
+    return count
   }
 
-  let didacticCount = 0
-  try {
-    didacticCount = e.app.countRecords(
-      'didactic_loans',
-      'status = "devolvido" && return_date != "" && return_date < "' + cutoffIso + '"',
-    )
-  } catch (err) {
-    console.error('Falha ao contar didactic_loans para expurgo:', err)
-  }
+  const bookCount = countByBatches(
+    'book_loans',
+    'status = "returned" && return_date != "" && return_date < "' + cutoffIso + '"',
+  )
+  const didacticCount = countByBatches(
+    'didactic_loans',
+    'status = "devolvido" && return_date != "" && return_date < "' + cutoffIso + '"',
+  )
 
   return e.json(200, {
     success: true,
