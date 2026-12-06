@@ -81,6 +81,11 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
   // Excluir lançamento: só admin autorizado (some no modo somente visualização).
   const canDeleteEntrega = canLaunch && hasRole(['admin'])
   const familyId = family?.id
+  // "Quem está recebendo a sacolinha": responsável principal (primeiro da
+  // lista, sem reordenação no serviço). Família sem responsável => undefined
+  // e a linha mostra "—" sem quebrar.
+  const primaryGuardian = family?.guardians?.[0]
+  const receivingName = primaryGuardian?.name || '—'
 
   /** Exclui o lançamento confirmado e remove a linha da lista local. */
   const handleConfirmDelete = async () => {
@@ -173,6 +178,18 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                 {formatPhoneBR(family.primary_phone || '') || 'Sem telefone registrado'}
               </DialogDescription>
             </DialogHeader>
+
+            <div
+              className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 dark:border-rose-900 dark:bg-rose-950/40"
+              data-testid="sacolinha-receiver"
+            >
+              <p className="text-[11px] font-semibold text-rose-700 uppercase dark:text-rose-300">
+                Quem está recebendo a sacolinha
+              </p>
+              <p className="text-sm font-semibold text-rose-900 truncate dark:text-rose-100">
+                {receivingName}
+              </p>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div>
