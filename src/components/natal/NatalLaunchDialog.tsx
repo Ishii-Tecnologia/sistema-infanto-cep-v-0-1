@@ -151,7 +151,8 @@ export function NatalLaunchDialog({
             <Gift className="h-5 w-5 text-rose-600" />
             Lançar Sacolinha
           </DialogTitle>
-          <DialogDescription>Família: {family.reference_name}</DialogDescription>
+          {/* Mesmo responsável principal (primeiro da lista) do destaque "Quem está recebendo a sacolinha" da ficha anterior. */}
+          <DialogDescription>{family.guardians?.[0]?.name || '—'}</DialogDescription>
         </DialogHeader>
 
         {blocked ? (
