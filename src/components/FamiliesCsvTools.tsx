@@ -173,10 +173,15 @@ export function FamiliesCsvTools({
           variant="outline"
           size="sm"
           onClick={handleExport}
+          disabled={exporting || importing}
           title="Baixa um arquivo .csv com todas as famílias, responsáveis e crianças (uma linha por criança)"
         >
-          <Download className="h-4 w-4 mr-2" />
-          Exportar CSV
+          {exporting ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Download className="h-4 w-4 mr-2" />
+          )}
+          {exporting ? 'Exportando...' : 'Exportar CSV'}
         </Button>
 
         <Button

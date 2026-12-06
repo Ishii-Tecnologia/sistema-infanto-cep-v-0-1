@@ -202,7 +202,7 @@ function sanitizeChildPayload(data: Partial<Child>): Record<string, any> {
 }
 
 /** Tamanho da página do modal de Famílias (paginação server-side). */
-export const FAMILIES_PAGE_SIZE = 30
+export const FAMILIES_PAGE_SIZE = 25
 
 /** PocketBase aceita no máximo 500 itens por lote de getFullList (batch). */
 const LIST_BATCH = 500
@@ -330,21 +330,41 @@ export const familyService = {
   },
 
   /**
-   * Lista COMPLETA de famílias (todas as páginas, em lotes de 500) com o mesmo
-   * formato de getAll: usada pela exportação CSV e importação, que precisam do
-   * cadastro inteiro mesmo com a tela paginada.
+   * Lista COMPLETA de famílias (todas as páginas, em lotes de 500), no mesmo
+   * formato de getAll antes da paginação: usada pela exportação CSV e
+   * importação, que precisam do cadastro inteiro mesmo com a tela paginada.
+   * Aceita o texto da busca da tela: quando preenchido, o servidor filtra
+   * antes de devolver (a exportação sai com o recorte da busca da tela).
    */
-  async getForListAll(scope?: ClassroomScope): Promise<Family[]> {
+  async getForListAll(scope?: ClassroomScope, search = ''): Promise<Family[]> {
     const scopeValue = scope ?? getClassroomScope(pb.authStore.record as any)
     const childFilter = classroomScopeToChildFilter(scopeValue)
-    const families = await pb
-      .collection('families')
-      .getFullList<Family>({ sort: 'reference_name', batch: LIST_BATCH })
+    // Mesma busca do servidor da paginação (reference_name, endereço, bairro,
+    // telefone, responsáveis e crianças via retro-relação), aplicada antes da
+    // lista completa.
+    const tokens = normalizeSearchText(search).split(/\s+/).filter(Boolean)
+    const searchFilter = buildFamilySearchFilter(tokens)
+    const families = await pb.collection('families').getFullList<Family>({
+      sort: 'reference_name',
+      batch: LIST_BATCH,
+      ...(searchFilter ? { filter: searchFilter } : {}),
+    })
     const filtered = await attachChildrenToScopes(families, scopeValue, childFilter)
     if (scopeValue !== 'all') {
       return filtered.filter((f) => (f.children?.length ?? 0) > 0)
     }
     return filtered
+  },
+
+  /**
+   * Carrega TODAS as famílias (lista completa, sem paginação) no mesmo formato
+   * de getForListAll: a tela de chamada (Sala D), o painel, os relatórios e a
+   * Festa de Natal dependem do cadastro inteiro — comportamento antigo de
+   * getAll, preservado (a paginação vale só para o modal de Famílias).
+   */
+  getAll(classroomOrScope?: ClassroomScope): Promise<Family[]> {
+    // Compatibilidade: chamadas antigas passavam o escopo ('all') — mantido.
+    return this.getForListAll(classroomOrScope)
   },
 
   /**

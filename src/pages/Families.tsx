@@ -817,7 +817,12 @@ export default function FamiliesPage() {
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           {canManageCsv && (
-            <FamiliesCsvTools families={families} searchText={search} onImported={loadFamilies} />
+            <FamiliesCsvTools
+              families={families}
+              searchText={search}
+              onImported={loadFamilies}
+              onExportAll={() => familyService.getForListAll(undefined, searchQuery)}
+            />
           )}
           <Button
             onClick={handleOpenWizard}
