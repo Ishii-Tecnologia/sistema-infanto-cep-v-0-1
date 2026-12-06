@@ -115,6 +115,7 @@ function emptyWizardGuardian(relationship = 'Mãe') {
     is_emergency_contact: relationship !== 'Pai',
     participa_sala_aula: false,
     photo_url: '',
+    originalPhotoUrl: '',
     photo: undefined as File | undefined,
   }
 }
@@ -130,6 +131,7 @@ function emptyWizardChild() {
     medical_notes: '',
     image_authorized: true,
     photo_url: '',
+    originalPhotoUrl: '',
     photo: undefined as File | undefined,
   }
 }
@@ -232,6 +234,9 @@ export default function FamiliesPage() {
       // por responsável no campo guardians.participa_sala_aula
       participa_sala_aula: boolean
       photo_url: string
+      // URL de exibição da foto ORIGINAL (arquivo gravado ou legada photo_url):
+      // base de comparação para detectar troca/remoção da foto no updateComplete
+      originalPhotoUrl: string
       // Foto nova como ARQUIVO (campo `photo`, padrão natal_entregas): undefined
       // quando o responsável não recebeu foto nova nesta sessão do wizard
       photo?: File
@@ -273,6 +278,9 @@ export default function FamiliesPage() {
       medical_notes: string
       image_authorized: boolean
       photo_url: string
+      // URL de exibição da foto ORIGINAL (arquivo gravado ou legada photo_url):
+      // base de comparação para detectar troca/remoção da foto no updateComplete
+      originalPhotoUrl: string
       // Foto nova como ARQUIVO (campo `photo`, padrão natal_entregas): undefined
       // quando a criança não recebeu foto nova nesta sessão do wizard
       photo?: File
@@ -670,7 +678,10 @@ export default function FamiliesPage() {
             is_emergency_contact: !!g.is_emergency_contact,
             // Checkbox "Participa da Sala de Aula" volta carregado do registro
             participa_sala_aula: g.participa_sala_aula === true,
-            photo_url: g.photo_url || '',
+            // Foto existente (arquivo migrado v0.0.153 ou Base64/URL legada)
+            // aparece na ficha de edição via photoDisplayUrl
+            photo_url: photoDisplayUrl(g) || '',
+            originalPhotoUrl: photoDisplayUrl(g) || '',
             phoneManuallyEdited:
               !!onlyDigits(g.phone || '') && onlyDigits(g.phone || '') !== famPhoneDigits,
             uid: nextGuardianUid(),
@@ -693,7 +704,10 @@ export default function FamiliesPage() {
               allergies: c.allergies || '',
               medical_notes: c.medical_notes || '',
               image_authorized: c.image_authorized !== false,
-              photo_url: c.photo_url || '',
+              // Foto existente (arquivo migrado v0.0.153 ou Base64/URL legada)
+              // aparece na ficha de edição via photoDisplayUrl
+              photo_url: photoDisplayUrl(c) || '',
+              originalPhotoUrl: photoDisplayUrl(c) || '',
               // Foto existente (arquivo ou Base64) continua no registro;
               // photo (File) só é definido quando o usuário trocar a foto.
               photo: undefined as File | undefined,

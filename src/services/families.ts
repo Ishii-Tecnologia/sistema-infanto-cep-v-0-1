@@ -488,8 +488,8 @@ export const familyService = {
   async updateComplete(
     familyId: string,
     familyData: Partial<Family>,
-    guardiansData: Array<Partial<Guardian> & { id?: string }>,
-    childrenData: Array<Partial<Child> & { id?: string }>,
+    guardiansData: Array<Partial<Guardian> & { id?: string; originalPhotoUrl?: string }>,
+    childrenData: Array<Partial<Child> & { id?: string; originalPhotoUrl?: string }>,
   ): Promise<Family> {
     // 1. Atualiza dados da família com payload higienizado
     const sanitizedFamily = sanitizeFamilyPayload(familyData)
@@ -516,6 +516,22 @@ export const familyService = {
         photo_url: g.photo_url,
       })
       const photoForm = buildPhotoFormData('guardians', g)
+
+      // Foto no modo edição: sem arquivo novo, photo_url só é regravado quando
+      // o usuário TROCOU (URL/Base64 nova) ou REMOVEU a foto. A URL de exibição
+      // do arquivo já gravado (photoDisplayUrl) nunca volta para o campo texto.
+      // Foto removida também limpa o campo arquivo `photo` (photo: '').
+      if (!photoForm) {
+        if (!g.photo_url && g.originalPhotoUrl) {
+          payload.photo = ''
+        } else if (g.photo_url === (g.originalPhotoUrl || '')) {
+          delete payload.photo_url
+        } else if (g.photo_url && !isBase64DataUrl(g.photo_url)) {
+          // Nova URL http(s) digitada manualmente: limpa o arquivo antigo —
+          // photoDisplayUrl prefere `photo` e manteria a imagem antiga na tela.
+          payload.photo = ''
+        }
+      }
 
       if (g.id && existingGuardianIds.has(g.id)) {
         keptGuardianIds.add(g.id)
@@ -573,6 +589,20 @@ export const familyService = {
         active: c.active,
       })
       const photoForm = buildPhotoFormData('children', c)
+
+      // Foto no modo edição: mesma regra dos responsáveis — a URL de exibição
+      // do arquivo já gravado não é regravada; remoção limpa `photo` também.
+      if (!photoForm) {
+        if (!c.photo_url && c.originalPhotoUrl) {
+          payload.photo = ''
+        } else if (c.photo_url === (c.originalPhotoUrl || '')) {
+          delete payload.photo_url
+        } else if (c.photo_url && !isBase64DataUrl(c.photo_url)) {
+          // Nova URL http(s) digitada manualmente: limpa o arquivo antigo —
+          // photoDisplayUrl prefere `photo` e manteria a imagem antiga na tela.
+          payload.photo = ''
+        }
+      }
 
       if (c.id && existingChildIds.has(c.id)) {
         keptChildIds.add(c.id)
