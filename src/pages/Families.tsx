@@ -154,6 +154,7 @@ export default function FamiliesPage() {
     loading: academicLoading,
     classifyChild,
     calculateAge,
+    calculateCurrentAge,
   } = useAcademic()
   // Lista PAGINADA (server-side): só as famílias da página atual + contagem
   // total (o rótulo "X famílias" vem de totalItems, sem ler tudo).
@@ -958,10 +959,12 @@ export default function FamiliesPage() {
                     ? childrenInFilteredClassroom(fam)
                     : fam.children || []
                   ).map((c) => {
-                    const age = calculateAge(c.birth_date)
+                    const age = calculateCurrentAge(c.birth_date)
+                    // Badge de sala continua na idade de corte (01/03), como na classificação
+                    const ageAtCutoff = calculateAge(c.birth_date)
                     const badge = getChildClassroomBadge(
                       c.classroom,
-                      c.birth_date ? age : null,
+                      c.birth_date ? ageAtCutoff : null,
                       classrooms,
                     )
                     const isFilteredChild = classroomFilterActive
@@ -1221,7 +1224,9 @@ export default function FamiliesPage() {
                           </div>
                           <p className="text-muted-foreground truncate">
                             {g.relationship} • {formatPhoneBR(g.phone || '') || 'Sem tel'}
-                            {g.birth_date ? ` • Nasc: ${formatDate(g.birth_date)}` : ''}
+                            {g.birth_date
+                              ? ` • ${calculateCurrentAge(g.birth_date)} anos (Nasc: ${formatDate(g.birth_date)})`
+                              : ''}
                           </p>
                           {g.is_emergency_contact && (
                             <Badge
@@ -1265,10 +1270,12 @@ export default function FamiliesPage() {
                       ? childrenInFilteredClassroom(selectedFamily)
                       : selectedFamily.children || []
                     ).map((c) => {
-                      const age = calculateAge(c.birth_date)
+                      const age = calculateCurrentAge(c.birth_date)
+                      // Badge de sala continua na idade de corte (01/03), como na classificação
+                      const ageAtCutoff = calculateAge(c.birth_date)
                       const badge = getChildClassroomBadge(
                         c.classroom,
-                        c.birth_date ? age : null,
+                        c.birth_date ? ageAtCutoff : null,
                         classrooms,
                       )
                       return (
@@ -1323,8 +1330,8 @@ export default function FamiliesPage() {
                                   {c.name}
                                 </p>
                                 <p className="text-muted-foreground text-[11px]">
-                                  Nasc: {formatDate(c.birth_date)} ({age} anos em 01/03/
-                                  {academicLoading ? '...' : schoolYear.year})
+                                  Nasc: {formatDate(c.birth_date)} ({age} anos; {ageAtCutoff} em
+                                  01/03/{academicLoading ? '...' : schoolYear.year})
                                 </p>
                               </div>
                             </div>
@@ -1542,6 +1549,11 @@ export default function FamiliesPage() {
                           placeholder="dd/mm/aaaa"
                           enableVoice
                         />
+                        {guardian.birth_date && (
+                          <span className="text-[10px] text-indigo-600 font-mono font-medium leading-none">
+                            {calculateCurrentAge(guardian.birth_date)} anos
+                          </span>
+                        )}
                       </div>
 
                       <div className="space-y-1">
@@ -1731,10 +1743,12 @@ export default function FamiliesPage() {
                 </div>
 
                 {wizardChildren.map((child, index) => {
-                  const calculatedAge = calculateAge(child.birth_date)
+                  // Idade exibida = idade ATUAL (hoje); a de corte (01/03) alimenta só o badge
+                  const calculatedAge = calculateCurrentAge(child.birth_date)
+                  const ageAtCutoff = calculateAge(child.birth_date)
                   const badge = getChildClassroomBadge(
                     child.classroom,
-                    child.birth_date ? calculatedAge : null,
+                    child.birth_date ? ageAtCutoff : null,
                     classrooms,
                   )
 
@@ -1791,7 +1805,8 @@ export default function FamiliesPage() {
                             <Label className="text-xs leading-none">Data de Nascimento *</Label>
                             {child.birth_date && (
                               <span className="text-[10px] text-indigo-600 font-mono font-medium leading-none">
-                                {formatDate(child.birth_date)}
+                                {formatDate(child.birth_date)} (
+                                {calculateCurrentAge(child.birth_date)} anos)
                               </span>
                             )}
                           </div>
@@ -1944,7 +1959,8 @@ export default function FamiliesPage() {
                           </span>
                           {g.birth_date && (
                             <span className="text-muted-foreground ml-2">
-                              • Nasc: {formatDate(g.birth_date)}
+                              • {calculateCurrentAge(g.birth_date)} anos (Nasc:{' '}
+                              {formatDate(g.birth_date)})
                             </span>
                           )}
                         </div>
@@ -1960,10 +1976,12 @@ export default function FamiliesPage() {
                   </p>
                   <div className="space-y-1.5">
                     {wizardChildren.map((c, i) => {
-                      const age = calculateAge(c.birth_date)
+                      const age = calculateCurrentAge(c.birth_date)
+                      // Badge de sala continua na idade de corte (01/03), como na classificação
+                      const ageAtCutoff = calculateAge(c.birth_date)
                       const badge = getChildClassroomBadge(
                         c.classroom,
-                        c.birth_date ? age : null,
+                        c.birth_date ? ageAtCutoff : null,
                         classrooms,
                       )
                       return (

@@ -1,7 +1,11 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { settingsService } from '@/services/settings'
 import { ClassroomId, ClassroomInfo, CLASSROOMS, PedagogicalPlansMap, AnoLetivo } from '@/types'
-import { calculateAgeOnCutoffDate, classifyClassroomByAge } from '@/lib/academic'
+import {
+  calculateAgeOnCutoffDate,
+  calculateCurrentAge,
+  classifyClassroomByAge,
+} from '@/lib/academic'
 import { schoolYearService } from '@/services/schoolYear'
 
 export const DEFAULT_PEDAGOGICAL_PLANS: PedagogicalPlansMap = {
@@ -61,6 +65,8 @@ interface AcademicContextType {
   getClassroomLabel: (id: ClassroomId) => string
   classifyChild: (birthDateStr: string) => ClassroomId
   calculateAge: (birthDateStr: string) => number
+  /** Idade ATUAL (hoje), para exibição nas fichas — diferente do corte de 01/03. */
+  calculateCurrentAge: (birthDateStr: string) => number
 }
 
 const CURRENT_YEAR = new Date().getFullYear()
@@ -95,6 +101,7 @@ const AcademicContext = createContext<AcademicContextType>({
   getClassroomLabel: (id) => `Sala ${id}`,
   classifyChild: () => 'A',
   calculateAge: () => 0,
+  calculateCurrentAge: () => 0,
 })
 
 export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -338,6 +345,13 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [schoolYear],
   )
 
+  // Idade ATUAL (hoje, fuso local) — usada para EXIBIR a idade nas fichas/listas
+  // de Famílias e Alunos. Diferente de calculateAge (corte de 01/03), que só
+  // alimenta a classificação de sala e NÃO foi alterado.
+  const calculateCurrentAgeFn = useCallback((birthDateStr: string): number => {
+    return calculateCurrentAge(birthDateStr)
+  }, [])
+
   const classifyChild = useCallback(
     (birthDateStr: string): ClassroomId => {
       const age = calculateAge(birthDateStr)
@@ -366,6 +380,7 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         getClassroomLabel,
         classifyChild,
         calculateAge,
+        calculateCurrentAge: calculateCurrentAgeFn,
       }}
     >
       {children}

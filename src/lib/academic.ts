@@ -43,6 +43,21 @@ export function calculateAgeOnCutoffDate(
 }
 
 /**
+ * Idade ATUAL de uma pessoa (criança ou responsável) na data de hoje, em fuso local.
+ * Diferente de calculateAgeOnCutoffDate (que classifica a sala na data de corte de
+ * 1º de março): aqui idade = anoAtual − anoNascimento, subtraindo 1 quando o
+ * aniversário (dia/mês) ainda não ocorreu neste ano. Ex.: nascida em 24/07/2014,
+ * mostra 12 anos a partir de 24/07 e 11 anos antes disso. A data de nascimento é
+ * lida por partes da string (YYYY-MM-DD antes do "T"), sem `new Date(iso)`, para
+ * o offset UTC nunca deslocar o dia para frente ou para trás.
+ */
+export function calculateCurrentAge(birthDateStr: string): number {
+  if (!birthDateStr) return 0
+  const now = new Date()
+  return calculateAgeOnCutoffDate(birthDateStr, now.getFullYear(), now.getMonth(), now.getDate())
+}
+
+/**
  * Determina a sala baseando-se na idade já calculada e na lista configurada de salas.
  */
 export function classifyClassroomByAge(
