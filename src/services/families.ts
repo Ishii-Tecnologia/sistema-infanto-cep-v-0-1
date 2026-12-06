@@ -243,18 +243,25 @@ async function fetchFamiliesPage(
 function buildFamilySearchFilter(tokens: string[]): string | null {
   if (tokens.length === 0) return null
 
-  const searchableFields = [
-    'reference_name',
-    'address',
-    'bairro',
-    'primary_phone',
+  // Campos diretos casam com "~"; campos de retro-relação (guardians/children
+  // via family_id) NESTE PocketBase só casam com o operador "?~" — o "~"
+  // simples falha silenciosamente para a relação invertida (a busca por nome
+  // de criança, ex. "Samira", não encontrava a família).
+  const directFields = ['reference_name', 'address', 'bairro', 'primary_phone']
+  const backRelationFields = [
     'guardians_via_family_id.name',
     'guardians_via_family_id.phone',
     'children_via_family_id.name',
   ]
 
   return tokens
-    .map((token) => `(${searchableFields.map((f) => `${f} ~ "${token}"`).join(' || ')})`)
+    .map((token) => {
+      const ors = [
+        ...directFields.map((f) => `${f} ~ "${token}"`),
+        ...backRelationFields.map((f) => `${f} ?~ "${token}"`),
+      ]
+      return `(${ors.join(' || ')})`
+    })
     .join(' && ')
 }
 
