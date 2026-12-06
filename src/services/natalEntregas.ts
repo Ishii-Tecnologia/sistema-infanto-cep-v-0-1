@@ -28,6 +28,7 @@ export const natalEntregasService = {
   async listAll(): Promise<NatalEntrega[]> {
     return pb.collection('natal_entregas').getFullList<NatalEntrega>({
       sort: '-delivered_at',
+      requestKey: null,
     })
   },
 
@@ -35,6 +36,7 @@ export const natalEntregasService = {
     return pb.collection('natal_entregas').getFullList<NatalEntrega>({
       filter: `family_id = "${familyId}"`,
       sort: '-delivered_at',
+      requestKey: null,
     })
   },
 

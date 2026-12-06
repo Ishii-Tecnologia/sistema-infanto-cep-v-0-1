@@ -35,7 +35,9 @@ function FestaNatalPageInner() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Family | null>(null)
-  /** IDs das famílias que já têm pelo menos um lançamento realizado (selo "Ok"). */
+  /** IDs das famílias que já têm pelo menos um lançamento realizado (selo "Ok").
+      Atualizado localmente pelo modal (onEntregasChanged) — SEM refetch de nada
+      (o refetch completo ao fechar a ficha era a maior lentidão, v0.0.249). */
   const [entregaFamilyIds, setEntregaFamilyIds] = useState<Set<string>>(new Set())
   const { allowed: canLaunch, loading: accessLoading } = useFestaNatalAccess()
   // Cache dos percentuais de presença (buscado UMA vez no mount, refrescável
@@ -81,7 +83,26 @@ function FestaNatalPageInner() {
 
   const handleCloseFamily = () => {
     setSelected(null)
-    loadFamilies()
+    // v0.0.249: fechar a ficha NÃO refaz o fetch completo de famílias +
+    // entregas (era a maior lentidão depois de lançar). A página já recebeu
+    // onEntregasChanged do modal, que atualizou apenas o selo "Ok" da família
+    // afetada. O botão "Atualizar" segue disponível para um refetch completo.
+  }
+
+  /**
+   * Selo "Ok" atualizado pelo modal (lançou/excluiu sacolinha): ajusta APENAS o
+   * id da família afetada no Set em memória — sem refetch de famílias, sem
+   * refetch de entregas, sem flash na lista. O botão "Atualizar" continua
+   * disponível para quem quiser recarregar tudo.
+   */
+  const handleEntregasChanged = (familyId: string, hasEntregas: boolean) => {
+    setEntregaFamilyIds((prev) => {
+      if (hasEntregas === prev.has(familyId)) return prev
+      const next = new Set(prev)
+      if (hasEntregas) next.add(familyId)
+      else next.delete(familyId)
+      return next
+    })
   }
 
   return (
@@ -241,6 +262,7 @@ function FestaNatalPageInner() {
       <NatalFamilyDialog
         family={selected}
         onClose={handleCloseFamily}
+        onEntregasChanged={handleEntregasChanged}
         canLaunch={!accessLoading && canLaunch}
       />
     </div>

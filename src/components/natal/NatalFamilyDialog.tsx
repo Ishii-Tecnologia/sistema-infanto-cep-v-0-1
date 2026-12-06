@@ -27,6 +27,13 @@ import { useNatalPct } from '@/contexts/NatalPctContext'
 interface NatalFamilyDialogProps {
   family: Family | null
   onClose: () => void
+  /**
+   * Avisa a página quando os lançamentos desta família mudam (lançou a primeira
+   * sacolinha / excluiu a última) — a página ajusta o selo "Ok" LOCALMENTE,
+   * sem refetch de famílias/entregas (v0.0.249: fechar a ficha não recarrega
+   * nada; a lista de cards fica exatamente como estava).
+   */
+  onEntregasChanged?: (familyId: string, hasEntregas: boolean) => void
   /** false => ficha em modo somente visualização (sem lançar/excluir). */
   canLaunch?: boolean
 }
@@ -58,7 +65,12 @@ interface NatalFamilyDialogProps {
  * própria guarda como defesa adicional — abrir o diálogo sem canLaunch nunca
  * acontece por aqui.
  */
-export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFamilyDialogProps) {
+export function NatalFamilyDialog({
+  family,
+  onClose,
+  onEntregasChanged,
+  canLaunch = true,
+}: NatalFamilyDialogProps) {
   const { toast } = useToast()
   const [entregas, setEntregas] = useState<NatalEntrega[]>([])
   const [launchOpen, setLaunchOpen] = useState(false)
@@ -93,7 +105,13 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
     setDeleting(true)
     try {
       await natalEntregasService.remove(entregaToDelete.id)
-      setEntregas((prev) => prev.filter((x) => x.id !== entregaToDelete.id))
+      setEntregas((prev) => {
+        const next = prev.filter((x) => x.id !== entregaToDelete.id)
+        // Selo "Ok": excluiu a última sacolinha => família sai do selo, tudo
+        // localmente na página (sem refetch — v0.0.249).
+        onEntregasChanged?.(entregaToDelete.family_id, next.length > 0)
+        return next
+      })
       toast({ title: 'Sistema Infanto-CEP', description: 'Lançamento excluído.' })
       setEntregaToDelete(null)
     } catch (err) {
@@ -109,7 +127,11 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
 
   const loadEntregas = async (id: string) => {
     try {
-      setEntregas(await natalEntregasService.listByFamily(id))
+      const list = await natalEntregasService.listByFamily(id)
+      setEntregas(list)
+      // Selo "Ok" da lista de cards: atualizado LOCALMENTE na página (sem
+      // refetch de nada — v0.0.249).
+      onEntregasChanged?.(id, list.length > 0)
     } catch (err) {
       toast({
         title: 'Sistema Infanto-CEP',
@@ -200,7 +222,10 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                   <p className="text-xs text-muted-foreground">Nenhum responsável cadastrado.</p>
                 )}
                 {(family.guardians || []).map((g) => {
-                  const photoSrc = photoDisplayUrl(g)
+                  // Thumb 100x100 (tamanho configurado no campo photo, migração
+                  // 0022) para o avatar 8x8 — evita baixar o arquivo inteiro
+                  // (até 5 MB) só para um círculo pequeno; padrão da Chamada.
+                  const photoSrc = photoDisplayUrl(g, '100x100')
                   return (
                     <div key={g.id} className="flex items-center gap-2 py-0.5">
                       <button
@@ -220,7 +245,13 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                         }
                       >
                         {photoSrc ? (
-                          <img src={photoSrc} alt={g.name} className="h-full w-full object-cover" />
+                          <img
+                            src={photoSrc}
+                            alt={g.name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                          />
                         ) : (
                           <span className="text-[10px] flex items-center justify-center h-full text-slate-600 font-bold">
                             {g.name.charAt(0)}
@@ -242,7 +273,9 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                   <p className="text-xs text-muted-foreground">Nenhuma criança cadastrada.</p>
                 )}
                 {(family.children || []).map((c) => {
-                  const photoSrc = photoDisplayUrl(c)
+                  // Thumb 100x100 no avatar 8x8 (tamanho configurado na
+                  // migração 0022) — a foto cheia só é pedida no lightbox.
+                  const photoSrc = photoDisplayUrl(c, '100x100')
                   const age = ageLabelFromBirthDate(c.birth_date)
                   const sala = getClassroomBadge(c.classroom).rawName
                   const pctInfo = pctByChild[c.id]
@@ -275,7 +308,13 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                         }
                       >
                         {photoSrc ? (
-                          <img src={photoSrc} alt={c.name} className="h-full w-full object-cover" />
+                          <img
+                            src={photoSrc}
+                            alt={c.name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                          />
                         ) : (
                           <span className="text-[10px] flex items-center justify-center h-full text-slate-600 font-bold">
                             {c.name.charAt(0)}
@@ -384,6 +423,8 @@ export function NatalFamilyDialog({ family, onClose, canLaunch = true }: NatalFa
                           src={url}
                           alt={`Foto de ${e.person_name}`}
                           className="h-full w-full object-cover"
+                          loading="lazy"
+                          decoding="async"
                         />
                       </button>
                     ) : (
