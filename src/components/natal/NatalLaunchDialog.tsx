@@ -61,9 +61,9 @@ export function NatalLaunchDialog({
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
 
-  // Nome sugerido: primeira criança ELEGÍVEL; sem criança elegível, o primeiro
-  // responsável (o campo continua editável — um responsável pode receber).
-  const suggestedName = eligibleChildren[0]?.name || family.guardians?.[0]?.name || ''
+  // Nome sugerido: o primeiro responsável do cadastro da família (o mesmo do
+  // destaque da ficha anterior). Sem responsável, o campo fica vazio com "—".
+  const suggestedName = family.guardians?.[0]?.name || ''
   const [personName, setPersonName] = useState(suggestedName)
   const [nameTouched, setNameTouched] = useState(false)
   const [openedAt] = useState<Date>(() => new Date())
@@ -242,7 +242,7 @@ export function NatalLaunchDialog({
                   setNameTouched(true)
                   setPersonName(e.target.value)
                 }}
-                placeholder="Nome de quem recebe"
+                placeholder={suggestedName ? 'Nome de quem recebe' : '—'}
               />
             </div>
 
