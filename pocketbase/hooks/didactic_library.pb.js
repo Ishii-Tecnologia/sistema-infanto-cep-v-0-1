@@ -282,6 +282,7 @@ onRecordUpdate((e) => {
   // voltava ao acervo. e rec/save(rec) aqui seria regravado pelo fluxo externo
   // depois de e.next(), apagando return_date quando o 'rec' do PATCH já veio
   // sem ele.
+  const returnedAt = new Date().toISOString()
   $app.runInTransaction(function (txApp) {
     const book = txApp.findRecordById('didactic_books', rec.getString('book_id'))
     const available = book.getInt('available_copies')
@@ -298,7 +299,7 @@ onRecordUpdate((e) => {
     txApp
       .db()
       .newQuery('UPDATE didactic_loans SET status = {:s}, return_date = {:d} WHERE id = {:id}')
-      .bind({ s: 'devolvido', d: new Date().toISOString(), id: rec.id })
+      .bind({ s: 'devolvido', d: returnedAt, id: rec.id })
       .execute()
 
     const requestId = rec.getString('request_id')
@@ -318,10 +319,13 @@ onRecordUpdate((e) => {
     }
   })
   // A transação já persistiu TUDO (status, return_date, acervo, solicitação).
-  // O fluxo externo do PocketBase NÃO é continuado (return sem e.next()), pelo
-  // mesmo motivo da aprovação: regravar o PATCH por cima desfaria return_date
-  // e o fechamento gravados pela transação.
-  return
+  // Para o PocketBase concluir a requisição (sem o aviso "finish without
+  // calling e.next()"), o registro é alinhado ao que a transação gravou
+  // (mesmo status e return_date) antes de e.next(), evitando que a regravação
+  // do PATCH apague o return_date.
+  rec.set('status', 'devolvido')
+  rec.set('return_date', returnedAt)
+  e.next()
 }, 'didactic_loans')
 
 // ---------------------------------------------------------------------------
