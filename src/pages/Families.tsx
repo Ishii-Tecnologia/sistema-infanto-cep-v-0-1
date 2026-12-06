@@ -216,7 +216,7 @@ export default function FamiliesPage() {
 
   // Controle da sugestão automática do Nome de Referência da Família: enquanto
   // o usuário NÃO edita o campo à mão, ele acompanha o nome do Responsável #1
-  // ("Familia " + nome). Depois de uma edição manual, o valor digitado (ou
+  // ("Família " + nome). Depois de uma edição manual, o valor digitado (ou
   // ditado) é respeitado e deixa de ser sobrescrito pela sugestão.
   const [refNameTouched, setRefNameTouched] = useState(false)
 
@@ -281,13 +281,13 @@ export default function FamiliesPage() {
 
   // Sugestão viva do Nome de Referência da Família: enquanto o usuário NÃO
   // editou o campo à mão (refNameTouched), ele acompanha em tempo real o nome
-  // do Responsável #1, precedido da palavra "Familia" (ex.: "Familia João da
+  // do Responsável #1, precedido da palavra "Família" (ex.: "Família João da
   // Silva" — sem vírgula). Edição manual (digitação ou ditado no campo) congela
   // a sugestão: o valor editado é respeitado e não é mais sobrescrito.
   useEffect(() => {
     if (refNameTouched) return
     const g0Name = (wizardGuardians[0]?.name || '').trim()
-    const suggested = g0Name ? `Familia ${g0Name}` : ''
+    const suggested = g0Name ? `Família ${g0Name}` : ''
     setWizardFamily((prev) =>
       prev.reference_name === suggested ? prev : { ...prev, reference_name: suggested },
     )
@@ -652,11 +652,11 @@ export default function FamiliesPage() {
     // Sem telefone ou com o mesmo número, ele volta a acompanhar a propagação
     // viva — sem sobrescrever números diferentes gravados no banco.
     // Sugestão do Nome de Referência no modo edição: se o valor gravado já é
-    // "Familia + nome do Responsável #1", o campo é considerado intacto e
+    // "Família + nome do Responsável #1", o campo é considerado intacto e
     // continua acompanhando o nome; se for outro valor, é editado à mão e
     // respeitado (não é sobrescrito pela sugestão).
     const g0Name = fam.guardians?.[0]?.name || ''
-    const suggestedRef = g0Name ? `Familia ${g0Name}` : ''
+    const suggestedRef = g0Name ? `Família ${g0Name}` : ''
     setRefNameTouched(!!suggestedRef && (fam.reference_name || '').trim() !== suggestedRef)
     const famPhoneDigits = onlyDigits(fam.primary_phone || '')
     setWizardGuardians(
@@ -1492,7 +1492,7 @@ export default function FamiliesPage() {
                             const updated = [...wizardGuardians]
                             updated[index] = { ...updated[index], name: e.target.value }
                             setWizardGuardians(updated)
-                            // A sugestão viva do Nome de Referência ("Familia " + nome
+                            // A sugestão viva do Nome de Referência ("Família " + nome
                             // do Responsável #1) é aplicada pelo efeito centralizado —
                             // cobre digitação E ditado, e para quando refNameTouched.
                           }}
@@ -1624,7 +1624,7 @@ export default function FamiliesPage() {
                     <Label htmlFor="ref_name">Nome de Referência da Família *</Label>
                     <VoiceTextInput
                       id="ref_name"
-                      placeholder="Ex: Familia Silva Santos"
+                      placeholder="Ex: Família Silva Santos"
                       value={wizardFamily.reference_name}
                       onChange={(e) => {
                         setWizardFamily({ ...wizardFamily, reference_name: e.target.value })
@@ -1635,7 +1635,7 @@ export default function FamiliesPage() {
                     />
                     <p className="text-[11px] text-muted-foreground">
                       Como a família será identificada nas listas e relatórios. Sugerido
-                      automaticamente como "Familia" + nome do Responsável #1 — edite à mão se
+                      automaticamente como "Família" + nome do Responsável #1 — edite à mão se
                       preferir.
                     </p>
                   </div>

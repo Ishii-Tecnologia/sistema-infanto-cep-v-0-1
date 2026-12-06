@@ -244,7 +244,7 @@ export function exportFamiliesCsv(families: Family[], includeClassroom = true): 
 export function downloadFamiliesCsvTemplate(): void {
   const sample: Family = {
     id: 'exemplo',
-    reference_name: 'Familia Maria Silva',
+    reference_name: 'Família Maria Silva',
     primary_phone: '(11) 98888-7777',
     address: 'Rua das Flores, 123',
     bairro: 'Centro',
