@@ -1381,11 +1381,13 @@ export default function FamiliesPage() {
                     <Button
                       type="button"
                       variant="outline"
+                      size="icon"
+                      aria-label="Excluir Família"
+                      title="Excluir Família"
                       className="border-rose-300 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-800"
                       onClick={() => handleRequestDelete(selectedFamily)}
                     >
-                      <Trash2 className="h-4 w-4 mr-2 text-rose-600" />
-                      Excluir Família
+                      <Trash2 className="h-4 w-4 text-rose-600" aria-hidden="true" />
                     </Button>
                   )}
                 </div>

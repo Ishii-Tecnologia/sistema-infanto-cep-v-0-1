@@ -205,10 +205,27 @@ function FestaNatalPageInner() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="pt-0">
+              <CardContent className="pt-0 space-y-1.5">
                 <p className="text-xs text-slate-700 dark:text-slate-300 truncate">
                   {(fam.guardians || []).map((g) => g.name).join(', ') || 'Sem responsáveis'}
                 </p>
+                {/* Nomes das crianças direto da família carregada (getAll anexa
+                    guardians/children em memória — v0.0.216: sem expand).
+                    Lista pequena para facilitar a identificação da família. */}
+                {fam.children && fam.children.length > 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <Baby
+                      className="inline h-3 w-3 mr-1 align-[-2px] text-rose-400"
+                      aria-hidden="true"
+                    />
+                    <span className="sr-only">Crianças: </span>
+                    {fam.children.map((c) => c.name).join(', ')}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground/70 italic">
+                    Sem crianças cadastradas
+                  </p>
+                )}
               </CardContent>
             </Card>
           ))}
