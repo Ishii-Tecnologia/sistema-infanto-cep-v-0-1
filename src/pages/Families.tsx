@@ -839,10 +839,17 @@ export default function FamiliesPage() {
         <CardContent className="p-4 flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
+            {/* Mesmo padrão de voz do campo de busca do Festa de Natal:
+                VoiceTextInput (useVoiceInput + VoiceMicButton, dedup v0.0.113).
+                O modo 'replace' troca o texto da busca pelo enunciado ditado;
+                o ditado alimenta o MESMO estado (search), passando pelo debounce
+                e pela busca server-side como a digitação manual. */}
+            <VoiceTextInput
               placeholder="Buscar por nome da família, responsável ou aluno..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              voiceMode="replace"
+              aria-label="Buscar por nome da família, responsável ou aluno"
               className="pl-9"
             />
           </div>
