@@ -33,15 +33,27 @@ interface FamiliesCsvToolsProps {
   searchText: string
   /** Recarrega a lista de famílias após uma importação bem-sucedida. */
   onImported: () => void
+  /**
+   * Com paginação server-side, a lista da tela tem só a página atual. A
+   * exportação busca TODAS as famílias no servidor no clique (mesma busca).
+   * Opcional: quando ausente, exporta o que está na lista.
+   */
+  onExportAll?: () => Promise<Family[]>
 }
 
-export function FamiliesCsvTools({ families, searchText, onImported }: FamiliesCsvToolsProps) {
+export function FamiliesCsvTools({
+  families,
+  searchText,
+  onImported,
+  onExportAll,
+}: FamiliesCsvToolsProps) {
   const { toast } = useToast()
   // Mesmo classificador de sala do cadastro individual (idade na data de corte)
   const { classifyChild } = useAcademic()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [pendingFileName, setPendingFileName] = useState('')
   const [result, setResult] = useState<{
     fileName: string
@@ -50,9 +62,13 @@ export function FamiliesCsvTools({ families, searchText, onImported }: FamiliesC
     ignoredLines: number
   } | null>(null)
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    setExporting(true)
     try {
-      if (families.length === 0) {
+      // Paginação server-side: a lista da tela tem só a página atual, então a
+      // exportação busca TODAS as famílias (mesma busca da tela) no clique.
+      const all = onExportAll ? await onExportAll() : families
+      if (all.length === 0) {
         toast({
           title: 'Nada para exportar',
           description:
@@ -60,10 +76,10 @@ export function FamiliesCsvTools({ families, searchText, onImported }: FamiliesC
         })
         return
       }
-      exportFamiliesCsv(families)
+      exportFamiliesCsv(all)
       toast({
         title: 'CSV exportado',
-        description: `Arquivo com ${families.length} família(s) gerado. Abra no Excel — os acentos são preservados.`,
+        description: `Arquivo com ${all.length} família(s) gerado. Abra no Excel — os acentos são preservados.`,
       })
     } catch (err) {
       toast({
@@ -71,6 +87,8 @@ export function FamiliesCsvTools({ families, searchText, onImported }: FamiliesC
         description: getErrorMessage(err),
         variant: 'destructive',
       })
+    } finally {
+      setExporting(false)
     }
   }
 

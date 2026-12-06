@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { familyService, guardianService, childService } from '@/services/families'
+import {
+  familyService,
+  guardianService,
+  childService,
+  FAMILIES_PAGE_SIZE,
+} from '@/services/families'
 import { photoDisplayUrl } from '@/services/photos'
 import { auditLogService } from '@/services/auditLogs'
 import { Family, Guardian, Child, ClassroomId } from '@/types'
@@ -58,7 +63,6 @@ import { VoiceTextInput } from '@/components/VoiceTextInput'
 import { VoicePhoneInput } from '@/components/VoicePhoneInput'
 import { formatPhoneBR, onlyDigits } from '@/lib/phoneBR'
 import { FamiliesCsvTools } from '@/components/FamiliesCsvTools'
-import { familyMatchesSearch } from '@/lib/familySearch'
 
 // Sugestões do campo "Grau de Parentesco" (digitação livre continua valendo)
 const RELATIONSHIP_SUGGESTIONS = [
@@ -149,9 +153,16 @@ export default function FamiliesPage() {
     classifyChild,
     calculateAge,
   } = useAcademic()
+  // Lista PAGINADA (server-side): só as famílias da página atual + contagem
+  // total (o rótulo "X famílias" vem de totalItems, sem ler tudo).
   const [families, setFamilies] = useState<Family[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  // Texto efetivamente enviado ao servidor (busca com debounce de 300ms)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [totalItems, setTotalItems] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
   const [classroomFilter, setClassroomFilter] = useState<string>('all')
   const [selectedFamily, setSelectedFamily] = useState<Family | null>(null)
   const [lightboxImage, setLightboxImage] = useState<{
@@ -268,10 +279,6 @@ export default function FamiliesPage() {
     }>
   >([emptyWizardChild()])
 
-  useEffect(() => {
-    loadFamilies()
-  }, [])
-
   // Sugestão viva do Nome de Referência da Família: enquanto o usuário NÃO
   // editou o campo à mão (refNameTouched), ele acompanha em tempo real o nome
   // do Responsável #1, precedido da palavra "Familia" (ex.: "Familia João da
@@ -332,11 +339,20 @@ export default function FamiliesPage() {
     return false
   }
 
-  const loadFamilies = async () => {
+  // Carrega UMA página (server-side). A busca vem com debounce (searchQuery) e
+  // é aplicada NO SERVIDOR antes de paginar — família fora da página atual é
+  // encontrada. Responsáveis/crianças vêm apenas das famílias da página.
+  const loadFamilies = async (targetPage = page, targetSearch = searchQuery): Promise<void> => {
     try {
       setLoading(true)
-      const data = await familyService.getAll()
-      setFamilies(data)
+      const {
+        families: pageFamilies,
+        totalItems,
+        totalPages,
+      } = await familyService.getPage(targetPage, targetSearch)
+      setFamilies(pageFamilies)
+      setTotalItems(totalItems)
+      setTotalPages(Math.max(totalPages, 1))
     } catch (err) {
       console.error('Erro ao carregar famílias:', err)
       if (checkAuthAndHandleExpired(err)) return
@@ -350,30 +366,76 @@ export default function FamiliesPage() {
     }
   }
 
-  // Atualiza SÓ esta família na lista em memória (sem recarregar todas).
-  // Família fora do escopo do operador sai da lista, como após um recarregamento.
-  const refreshFamilyInList = async (familyId: string) => {
+  // Busca com DEBOUNCE: o filtro vai ao servidor 300ms após a última digitação.
+  // Toda mudança de busca volta para a primeira página.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearchQuery(search.trim())
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search])
+
+  // Recarrega a página atual sempre que a página ou a busca efetiva mudam.
+  useEffect(() => {
+    loadFamilies(page, searchQuery)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, searchQuery])
+
+  // Nova família cujo nome ordena FORA dos limites da página atual: pula para a
+  // página 1 (alfabeticamente antes de tudo) — o efeito acima recarrega.
+  const scheduleFirstPageReload = () => setPage(1)
+
+  // Atualiza SÓ esta família na lista da página em memória (sem recarregar tudo;
+  // preserva o ganho da v0.0.267). Família fora do escopo do operador sai da
+  // página, como após um recarregamento. Nova família entra na página ATUAL
+  // quando ela cabe e o nome de referência está dentro dos limites dela; quando
+  // não, volta para a PRIMEIRA página (que é recarregada pelo efeito de página/
+  // busca, já buscando a ordenação alfabética do servidor).
+  const refreshFamilyInList = async (familyId: string, isNew = false) => {
     try {
       const fresh = await familyService.getForList(familyId)
+      if (!fresh) {
+        // Fora do escopo (ou apagada): sai da página sem recarregar tudo
+        setFamilies((prev) => prev.filter((f) => f.id !== familyId))
+        setTotalItems((n) => Math.max(0, n - 1))
+        return
+      }
+      if (isNew) {
+        setTotalItems((n) => n + 1)
+      }
       setFamilies((prev) => {
-        const index = prev.findIndex((f) => f.id === familyId)
-        let next: Family[]
-        if (!fresh) {
-          next = prev.filter((f) => f.id !== familyId)
-        } else if (index === -1) {
-          next = [...prev, fresh]
-        } else {
-          next = prev.map((f) => (f.id === familyId ? fresh : f))
+        const exists = prev.some((f) => f.id === familyId)
+        if (exists) {
+          // Edição: troca o item e reordena a página (reference_name)
+          const next = prev.map((f) => (f.id === familyId ? fresh : f))
+          return [...next].sort((a, b) =>
+            a.reference_name < b.reference_name ? -1 : a.reference_name > b.reference_name ? 1 : 0,
+          )
         }
-        // Mantém a ordenação por nome de referência (como vem do banco)
-        return [...next].sort((a, b) =>
-          a.reference_name < b.reference_name ? -1 : a.reference_name > b.reference_name ? 1 : 0,
-        )
+        // Nova família: só entra na página se ela couber e o nome ordenar
+        // dentro dos limites dela (senão a página recarrega em outra posição).
+        if (!isNew) return prev
+        const fitsPage = prev.length < FAMILIES_PAGE_SIZE || page < totalPages
+        const first = prev[0]?.reference_name ?? ''
+        const last = prev[prev.length - 1]?.reference_name ?? ''
+        const inBounds =
+          prev.length === 0 || (fresh.reference_name >= first && fresh.reference_name <= last)
+        if (fitsPage && inBounds) {
+          const next = [...prev, fresh]
+          return [...next].sort((a, b) =>
+            a.reference_name < b.reference_name ? -1 : a.reference_name > b.reference_name ? 1 : 0,
+          )
+        }
+        // Fora da página atual: recarrega a PRIMEIRA página, onde a família
+        // aparece pela ordenação alfabética (recarregada pelo efeito abaixo).
+        scheduleFirstPageReload()
+        return prev
       })
     } catch (err) {
       console.error('Erro ao atualizar família na lista:', err)
-      // Falha ao reler só este registro: recarrega a lista inteira como fallback
-      await loadFamilies()
+      // Falha ao reler só este registro: recarrega a página como fallback
+      await loadFamilies(page, searchQuery)
     }
   }
 
@@ -508,7 +570,7 @@ export default function FamiliesPage() {
       }
       setWizardOpen(false)
       setSelectedFamily(null)
-      await refreshFamilyInList(savedId)
+      await refreshFamilyInList(savedId, !editingFamily)
     } catch (err: any) {
       if (checkAuthAndHandleExpired(err)) return
       toast({
@@ -560,6 +622,7 @@ export default function FamiliesPage() {
       setSelectedFamily(null)
       const deletedId = familyToDelete.id
       setFamilies((prev) => prev.filter((f) => f.id !== deletedId))
+      setTotalItems((n) => Math.max(0, n - 1))
     } catch (err: any) {
       if (checkAuthAndHandleExpired(err)) return
       toast({
@@ -641,18 +704,15 @@ export default function FamiliesPage() {
     setWizardOpen(true)
   }
 
-  // Filtragem de famílias (busca compartilhada em src/lib/familySearch.ts)
-  // Memoizado: digitar na busca só refiltra a lista já carregada (sem rede).
+  // Filtro de SALA: fica no cliente (a busca por texto é no servidor, aplicada
+  // antes de paginar). A página pode encolher além do total do servidor quando
+  // o recorte de sala esconde crianças — o rótulo continua com o total geral.
   const filteredFamilies = useMemo(
     () =>
-      families.filter((f) => {
-        const matchesSearch = familyMatchesSearch(f, search)
-
-        if (classroomFilter === 'all') return matchesSearch
-        const hasClassroom = (f.children || []).some((c) => c.classroom === classroomFilter)
-        return matchesSearch && hasClassroom
-      }),
-    [families, search, classroomFilter],
+      classroomFilter === 'all'
+        ? families
+        : families.filter((f) => (f.children || []).some((c) => c.classroom === classroomFilter)),
+    [families, classroomFilter],
   )
 
   // Alunos em DESTAQUE quando o filtro de sala está aplicado: apenas as
@@ -955,6 +1015,62 @@ export default function FamiliesPage() {
           </div>
         )}
       </div>
+
+      {/* Paginação server-side: contagem total e navegação de páginas */}
+      {totalItems > 0 && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+          <p className="text-xs text-muted-foreground">
+            {totalItems} {totalItems === 1 ? 'família' : 'famílias'}
+            {classroomFilterActive && ' (total geral; recorte de sala aplicado na página)'} • Página{' '}
+            {page} de {totalPages}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage(1)}
+              disabled={page <= 1 || loading}
+              aria-label="Ir para a primeira página"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-4 w-4 -ml-3" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1 || loading}
+              aria-label="Página anterior"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Anterior
+            </Button>
+            <span className="text-xs font-medium px-2 tabular-nums">
+              {page} / {totalPages}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || loading}
+              aria-label="Próxima página"
+            >
+              Próxima
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage(totalPages)}
+              disabled={page >= totalPages || loading}
+              aria-label="Ir para a última página"
+            >
+              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-4 w-4 -ml-3" />
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Detalhes da Família Selecionada */}
       <Dialog open={!!selectedFamily} onOpenChange={(open) => !open && setSelectedFamily(null)}>

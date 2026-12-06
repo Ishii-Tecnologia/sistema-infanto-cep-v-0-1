@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { Family, Guardian, Child, ClassroomId } from '@/types'
+import { normalizeSearchText } from '@/lib/familySearch'
 import { dataUrlToFile, isBase64DataUrl } from '@/services/photos'
 import {
   getClassroomScope,
@@ -200,45 +201,150 @@ function sanitizeChildPayload(data: Partial<Child>): Record<string, any> {
   return payload
 }
 
+/** Tamanho da página do modal de Famílias (paginação server-side). */
+export const FAMILIES_PAGE_SIZE = 30
+
+/** PocketBase aceita no máximo 500 itens por lote de getFullList (batch). */
+const LIST_BATCH = 500
+
+/**
+ * Página de famílias direto do banco (paginação server-side). A busca, quando
+ * há texto, é aplicada NO SERVIDOR antes de paginar — cobre nome de referência,
+ * endereço, bairro, telefone sem máscara e os nomes dos responsáveis/crianças
+ * (filtros de retro-relação family_id.name etc.), então encontra famílias fora
+ * da página atual. Ordenação por reference_name, como a lista já vinha sendo
+ * exibida. PocketBase devolve totalPages/totalItems na resposta.
+ */
+async function fetchFamiliesPage(
+  page: number,
+  search: string,
+  scopeValue: ClassroomScope,
+  childFilter: string | null,
+): Promise<{ families: Family[]; totalItems: number; totalPages: number }> {
+  const tokens = normalizeSearchText(search).split(/\s+/).filter(Boolean)
+  const familyFilter = buildFamilySearchFilter(tokens)
+
+  const result = await pb.collection('families').getList<Family>(page, FAMILIES_PAGE_SIZE, {
+    sort: 'reference_name',
+    ...(familyFilter ? { filter: familyFilter } : {}),
+  })
+
+  // Responsáveis e crianças apenas das famílias DESTA página (nada do banco
+  // inteiro), em paralelo, com o recorte do escopo.
+  const families = await attachChildrenToScopes(result.items, scopeValue, childFilter)
+  return { families, totalItems: result.totalItems, totalPages: result.totalPages }
+}
+
+/**
+ * Filtro de busca de famílias no servidor: cada palavra precisa aparecer em
+ * pelo menos um dos campos pesquisáveis (MESMA regra de familyMatchesSearch,
+ * só que aplicada antes de paginar). Telefone entra sem máscara.
+ */
+function buildFamilySearchFilter(tokens: string[]): string | null {
+  if (tokens.length === 0) return null
+
+  const searchableFields = [
+    'reference_name',
+    'address',
+    'bairro',
+    'primary_phone',
+    'guardians_via_family_id.name',
+    'guardians_via_family_id.phone',
+    'children_via_family_id.name',
+  ]
+
+  return tokens
+    .map((token) => `(${searchableFields.map((f) => `${f} ~ "${token}"`).join(' || ')})`)
+    .join(' && ')
+}
+
+/**
+ * Filtro das crianças da página: retro-relação pelos ids das famílias da
+ * página + recorte do escopo de sala (quando houver).
+ */
+function buildPageChildrenFilter(pageIds: string[], childFilter: string | null): string {
+  const inPage = pageIds.map((id) => `family_id ?= "${id}"`).join(' || ')
+  return childFilter ? `(${inPage}) && ${childFilter}` : inPage
+}
+
+/**
+ * Responsáveis + crianças de um lote de famílias, em paralelo, e o recorte
+ * final do escopo. Devolve as famílias com guardians/children anexados.
+ */
+async function attachChildrenToScopes(
+  families: Family[],
+  scopeValue: ClassroomScope,
+  childFilter: string | null,
+): Promise<Family[]> {
+  const pageIds = families.map((f) => f.id)
+  const [guardians, children] = await Promise.all([
+    pageIds.length
+      ? pb.collection('guardians').getFullList<Guardian>({
+          filter: `family_id ?= "${pageIds.join('" || family_id ?= "')}"`,
+        })
+      : Promise.resolve([] as Guardian[]),
+    pageIds.length
+      ? pb.collection('children').getFullList<Child>({
+          sort: 'name',
+          filter: buildPageChildrenFilter(pageIds, childFilter),
+        })
+      : Promise.resolve([] as Child[]),
+  ])
+
+  const guardianMap = new Map<string, Guardian[]>()
+  for (const g of guardians) {
+    const list = guardianMap.get(g.family_id) || []
+    list.push(g)
+    guardianMap.set(g.family_id, list)
+  }
+
+  const childMap = new Map<string, Child[]>()
+  for (const c of children) {
+    const list = childMap.get(c.family_id) || []
+    list.push(c)
+    childMap.set(c.family_id, list)
+  }
+
+  // Mesma semântica de getAll: criança fora do escopo sai da família;
+  // família sem criança no escopo sai do lote.
+  return families
+    .filter((f) => familyInScope(scopeValue, childMap.get(f.id)))
+    .map((f) => ({
+      ...f,
+      guardians: guardianMap.get(f.id) || [],
+      children: childMap.get(f.id) || [],
+    }))
+}
+
 export const familyService = {
-  async getAll(scope?: ClassroomScope): Promise<Family[]> {
+  /**
+   * Carrega UMA página de famílias do banco (paginação server-side), com a
+   * busca aplicada NO SERVIDOR antes de paginar — encontrar família fora da
+   * página atual funciona. Responsáveis e crianças vêm apenas das famílias da
+   * página, em paralelo, já recortados pelo escopo de sala do operador.
+   */
+  async getPage(page: number, search: string, scope?: ClassroomScope) {
     const scopeValue = scope ?? getClassroomScope(pb.authStore.record as any)
     const childFilter = classroomScopeToChildFilter(scopeValue)
+    return fetchFamiliesPage(page, search, scopeValue, childFilter)
+  },
 
-    // As três consultas são independentes: rodam em paralelo (antes, responsáveis
-    // esperavam a lista de famílias terminar).
-    const [families, guardians, children] = await Promise.all([
-      pb.collection('families').getFullList<Family>({
-        sort: 'reference_name',
-      }),
-      pb.collection('guardians').getFullList<Guardian>(),
-      pb.collection('children').getFullList<Child>({
-        sort: 'name',
-        ...(childFilter ? { filter: childFilter } : {}),
-      }),
-    ])
-
-    const guardianMap = new Map<string, Guardian[]>()
-    for (const g of guardians) {
-      const list = guardianMap.get(g.family_id) || []
-      list.push(g)
-      guardianMap.set(g.family_id, list)
+  /**
+   * Lista COMPLETA de famílias (todas as páginas, em lotes de 500) com o mesmo
+   * formato de getAll: usada pela exportação CSV e importação, que precisam do
+   * cadastro inteiro mesmo com a tela paginada.
+   */
+  async getForListAll(scope?: ClassroomScope): Promise<Family[]> {
+    const scopeValue = scope ?? getClassroomScope(pb.authStore.record as any)
+    const childFilter = classroomScopeToChildFilter(scopeValue)
+    const families = await pb
+      .collection('families')
+      .getFullList<Family>({ sort: 'reference_name', batch: LIST_BATCH })
+    const filtered = await attachChildrenToScopes(families, scopeValue, childFilter)
+    if (scopeValue !== 'all') {
+      return filtered.filter((f) => (f.children?.length ?? 0) > 0)
     }
-
-    const childMap = new Map<string, Child[]>()
-    for (const c of children) {
-      const list = childMap.get(c.family_id) || []
-      list.push(c)
-      childMap.set(c.family_id, list)
-    }
-
-    return families
-      .filter((f) => familyInScope(scopeValue, childMap.get(f.id)))
-      .map((f) => ({
-        ...f,
-        guardians: guardianMap.get(f.id) || [],
-        children: childMap.get(f.id) || [],
-      }))
+    return filtered
   },
 
   /**
