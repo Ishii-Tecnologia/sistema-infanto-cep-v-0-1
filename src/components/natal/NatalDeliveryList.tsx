@@ -294,7 +294,7 @@ export function NatalDeliveryList({
                   aria-label={`Marcar entrega da sacolinha de ${child.name}`}
                 >
                   <Check className="h-4 w-4 mr-1" aria-hidden="true" />
-                  Entregue
+                  Entregar
                 </Button>
                 {/* Registro sem a criança presente: abre direto o campo de
                     quem recebeu (salva present=false + receiver_name). */}
@@ -374,16 +374,16 @@ export function NatalDeliveryList({
     isPreGroup: boolean,
   ) => (
     <section className="rounded-lg border bg-card">
-      <header className="flex items-center justify-between gap-2 px-3 py-2 border-b bg-muted/40 rounded-t-lg">
+      <header className="flex items-center justify-between gap-2 px-3 py-2 border-b rounded-t-lg bg-slate-800 text-white dark:bg-slate-950">
         <h3 className="text-sm font-semibold flex items-center gap-1.5">
           {isPreGroup ? (
-            <Baby className="h-4 w-4 text-rose-500" aria-hidden="true" />
+            <Baby className="h-4 w-4 text-rose-400" aria-hidden="true" />
           ) : (
-            <Gift className="h-4 w-4 text-rose-500" aria-hidden="true" />
+            <Gift className="h-4 w-4 text-rose-400" aria-hidden="true" />
           )}
           {title}
         </h3>
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs text-slate-200">
           {pairs.length} {pairs.length === 1 ? 'criança' : 'crianças'}
         </span>
       </header>
@@ -406,7 +406,7 @@ export function NatalDeliveryList({
           <DialogDescription>
             {totalDelivered} de {totalChildren} sacolinhas marcadas como entregues.{' '}
             {canLaunch
-              ? 'Toque em "Entregue" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
+              ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
               : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
           </DialogDescription>
         </DialogHeader>
