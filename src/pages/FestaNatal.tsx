@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Gift, Eye, Search, Users, Baby, RefreshCw } from 'lucide-react'
+import { Gift, Eye, Search, Users, Baby, RefreshCw, ListChecks } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,8 @@ import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { VoiceTextInput } from '@/components/VoiceTextInput'
 import { NatalFamilyDialog } from '@/components/natal/NatalFamilyDialog'
+import { NatalDeliveryList } from '@/components/natal/NatalDeliveryList'
+import { NatalEntregaCrianca, natalEntregasCriancaService } from '@/services/natalEntregasCrianca'
 import natalTreeImg from '@/assets/image-80489.png'
 import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
 import { NatalPctProvider, useNatalPct } from '@/contexts/NatalPctContext'
@@ -35,6 +37,10 @@ function FestaNatalPageInner() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Family | null>(null)
+  /** Lista de entrega por CRIANÇA (v0.0.287): marcações individuais carregadas
+      na abertura da página e refrescadas pelo botão "Atualizar". */
+  const [entregasCriancas, setEntregasCriancas] = useState<NatalEntregaCrianca[]>([])
+  const [deliveryListOpen, setDeliveryListOpen] = useState(false)
   /** IDs das famílias que já têm pelo menos um lançamento realizado (selo "Ok").
       Atualizado localmente pelo modal (onEntregasChanged) — SEM refetch de nada
       (o refetch completo ao fechar a ficha era a maior lentidão, v0.0.249). */
@@ -52,12 +58,14 @@ function FestaNatalPageInner() {
       // sala/papel na lista — TODAS as famílias cadastradas aparecem para
       // qualquer usuário autenticado (a regra de papéis controla apenas o
       // lançamento da sacolinha, ver useFestaNatalAccess).
-      const [familyList, entregas] = await Promise.all([
+      const [familyList, entregas, entregasCriancas] = await Promise.all([
         familyService.getAll('all'),
         natalEntregasService.listAll(),
+        natalEntregasCriancaService.listAll().catch(() => [] as NatalEntregaCrianca[]),
       ])
       setFamilies(familyList)
       setEntregaFamilyIds(new Set(entregas.map((e) => e.family_id)))
+      setEntregasCriancas(entregasCriancas)
     } catch (err) {
       toast({
         title: 'Sistema Infanto-CEP',
@@ -141,21 +149,33 @@ function FestaNatalPageInner() {
             </p>
           )}
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={refresh}
-          disabled={refreshing}
-          title="Recarregar os percentuais de presença do ano letivo ativo"
-          className="self-start shrink-0"
-        >
-          <RefreshCw
-            className={`h-4 w-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          {refreshing ? 'Atualizando...' : 'Atualizar'}
-        </Button>
+        <div className="flex items-center gap-2 self-start shrink-0">
+          {/* Lista de entrega POR CRIANÇA (v0.0.287): abre o modal com todas as
+              crianças agrupadas em Pré + salas, em ordem alfabética. */}
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setDeliveryListOpen(true)}
+            className="bg-rose-600 hover:bg-rose-700 text-white"
+          >
+            <ListChecks className="h-4 w-4 mr-1.5" aria-hidden="true" />
+            Lista de Entrega
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={refresh}
+            disabled={refreshing}
+            title="Recarregar os percentuais de presença e as marcações da lista de entrega"
+          >
+            <RefreshCw
+              className={`h-4 w-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {refreshing ? 'Atualizando...' : 'Atualizar'}
+          </Button>
+        </div>
         {/* Mesmo padrão de voz dos campos de Famílias: VoiceTextInput
             (useVoiceInput + VoiceMicButton, dedup v0.0.113). O modo 'replace'
             troca o texto da busca pelo enunciado ditado. */}
@@ -265,6 +285,30 @@ function FestaNatalPageInner() {
         onEntregasChanged={handleEntregasChanged}
         canLaunch={!accessLoading && canLaunch}
       />
+
+      {deliveryListOpen && (
+        <NatalDeliveryList
+          families={families}
+          entregas={entregasCriancas}
+          canLaunch={!accessLoading && canLaunch}
+          onClose={() => setDeliveryListOpen(false)}
+          onEntregasChanged={() => {
+            // Recarrega apenas as marcações por criança (sem refetch de
+            // famílias) e atualiza o selo "Ok" das famílias em memória.
+            natalEntregasCriancaService
+              .listAll()
+              .then((list) => {
+                setEntregasCriancas(list)
+                setEntregaFamilyIds((prev) => {
+                  const next = new Set(prev)
+                  for (const e of list) next.add(e.family_id)
+                  return next
+                })
+              })
+              .catch(() => undefined)
+          }}
+        />
+      )}
     </div>
   )
 }

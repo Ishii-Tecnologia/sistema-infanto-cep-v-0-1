@@ -1,0 +1,433 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Baby, Check, Gift, Lock, X } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { Family, ClassroomId, CLASSROOMS } from '@/types'
+import { calculateCurrentAge } from '@/lib/academic'
+import { photoDisplayUrl } from '@/services/photos'
+import { NatalEntregaCrianca, natalEntregasCriancaService } from '@/services/natalEntregasCrianca'
+import { useToast } from '@/hooks/use-toast'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+
+/**
+ * Lista de entrega de sacolinhas POR CRIANÇA (pedido do usuário, v0.0.287):
+ * - agrupada por sala (Sala A, B, C, D) e, dentro de cada sala, em ORDEM
+ *   ALFABÉTICA pelo nome;
+ * - crianças com MENOS DE 5 ANOS (idade atual, calculateCurrentAge) ficam no
+ *   grupo "Pré", exibido PRIMEIRO;
+ * - marcação individual: cada criança tem seu próprio controle entregue/não;
+ * - quando a criança não está presente na entrega, campo de texto para o nome
+ *   de quem recebeu a sacolinha no lugar dela (salvo junto com a marcação).
+ *
+ * Visualizar é aberto a todos (padrão /festa-natal); MARCAR é restrito ao
+ * mesmo padrão de permissão do lançamento por família (canLaunch).
+ */
+
+/** Idade mínima para o grupo "Pré": menos de 5 anos = idade atual < 5. */
+const PRE_MAX_AGE = 5
+
+interface ChildDeliveryState {
+  entrega: NatalEntregaCrianca | null
+}
+
+interface NatalDeliveryListProps {
+  families: Family[]
+  entregas: NatalEntregaCrianca[]
+  canLaunch: boolean
+  onClose: () => void
+  /** Avisa a página que as marcações mudaram (para o selo "Ok" das famílias). */
+  onEntregasChanged: () => void
+}
+
+/** Nome de sala amigável a partir do ClassroomId (fallback para o valor cru). */
+function classroomLabel(id: ClassroomId | string): string {
+  const labels: Record<string, string> = {
+    a: 'Sala A',
+    b: 'Sala B',
+    c: 'Sala C',
+    d: 'Sala D',
+  }
+  return labels[id] || String(id)
+}
+
+export function NatalDeliveryList({
+  families,
+  entregas,
+  canLaunch,
+  onClose,
+  onEntregasChanged,
+}: NatalDeliveryListProps) {
+  const { toast } = useToast()
+  // Mapa child_id -> marcação atual (recalculado quando a lista muda)
+  const [entregaByChild, setEntregaByChild] = useState<Map<string, NatalEntregaCrianca>>(new Map())
+  const [savingChildId, setSavingChildId] = useState<string | null>(null)
+  // Criança cuja marcação está aberta para edição do nome de quem recebeu
+  const [editingChildId, setEditingChildId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+
+  useEffect(() => {
+    const map = new Map<string, NatalEntregaCrianca>()
+    for (const e of entregas) map.set(e.child_id, e)
+    setEntregaByChild(map)
+  }, [entregas])
+
+  /**
+   * Agrupa todas as crianças ativas por sala/Pré, em ordem alfabética dentro
+   * de cada grupo. Ordem de exibição: "Pré" primeiro, depois Sala A..D.
+   */
+  const groups = useMemo(() => {
+    const pre: Array<{ child: Family['children'][number]; family: Family }> = []
+    const bySala = new Map<string, Array<{ child: Family['children'][number]; family: Family }>>()
+
+    for (const family of families) {
+      for (const child of family.children || []) {
+        const age = calculateCurrentAge(child.birth_date || '')
+        const key = age < PRE_MAX_AGE ? 'pre' : String(child.classroom || 'pre')
+        if (key === 'pre') {
+          pre.push({ child, family })
+        } else {
+          const list = bySala.get(key) || []
+          list.push({ child, family })
+          bySala.set(key, list)
+        }
+      }
+    }
+
+    const sortByName = (
+      a: { child: Family['children'][number]; family: Family },
+      b: { child: Family['children'][number]; family: Family },
+    ) => a.child.name.localeCompare(b.child.name, 'pt-BR', { sensitivity: 'base' })
+
+    pre.sort(sortByName)
+    for (const list of bySala.values()) list.sort(sortByName)
+
+    // Salas na ordem configurada (A, B, C, D — Settings/CLASSROOMS), ignorando
+    // salas sem nenhuma criança na lista.
+    const orderMap = new Map(CLASSROOMS.map((room, idx) => [room.id as string, idx]))
+    const salas = [...bySala.keys()].sort(
+      (a, b) => (orderMap.get(a) ?? 99) - (orderMap.get(b) ?? 99) || a.localeCompare(b),
+    )
+    return { pre, salas, bySala }
+  }, [families])
+
+  const totalChildren =
+    groups.pre.length + groups.salas.reduce((s, k) => s + groups.bySala.get(k)!.length, 0)
+  const totalDelivered = entregaByChild.size
+
+  const toggleDelivery = async (
+    child: Family['children'][number],
+    family: Family,
+    current: NatalEntregaCrianca | null,
+  ) => {
+    if (!canLaunch || savingChildId) return
+    setSavingChildId(child.id)
+    try {
+      if (current) {
+        // Desmarcar: remove a marcação (coleção é imutável para update)
+        await natalEntregasCriancaService.delete(current.id)
+      } else {
+        await natalEntregasCriancaService.create({
+          childId: child.id,
+          familyId: family.id,
+          present: true,
+          receiverName: '',
+        })
+      }
+      setEditingChildId(null)
+      setEditingName('')
+      onEntregasChanged()
+      // A página recarrega a lista completa de entregas (fonte única de verdade)
+    } catch (err) {
+      toast({
+        title: 'Sistema Infanto-CEP',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setSavingChildId(null)
+    }
+  }
+
+  /** Salva o nome de quem recebeu no lugar da criança ausente. */
+  const saveReceiverName = async () => {
+    if (!editingChildId || savingChildId) return
+    const name = editingName.trim()
+    if (!name) {
+      toast({
+        title: 'Sistema Infanto-CEP',
+        description: 'Informe o nome de quem recebeu a sacolinha.',
+        variant: 'destructive',
+      })
+      return
+    }
+    const pair = findByChildId(editingChildId)
+    const current = entregaByChild.get(editingChildId)
+    if (!pair) return
+    setSavingChildId(editingChildId)
+    try {
+      // Marcações são imutáveis (updateRule null): recria com o nome informado
+      if (current) await natalEntregasCriancaService.delete(current.id)
+      await natalEntregasCriancaService.create({
+        childId: pair.child.id,
+        familyId: pair.family.id,
+        present: false,
+        receiverName: name,
+      })
+      setEditingChildId(null)
+      setEditingName('')
+      onEntregasChanged()
+    } catch (err) {
+      toast({
+        title: 'Sistema Infanto-CEP',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setSavingChildId(null)
+    }
+  }
+
+  const findByChildId = (childId: string) => {
+    for (const family of families) {
+      for (const child of family.children || []) {
+        if (child.id === childId) return { child, family }
+      }
+    }
+    return null
+  }
+
+  const renderChildRow = (pair: { child: Family['children'][number]; family: Family }) => {
+    const { child, family } = pair
+    const entrega = entregaByChild.get(child.id) ?? null
+    const saving = savingChildId === child.id
+    const age = calculateCurrentAge(child.birth_date || '')
+    const photoUrl = photoDisplayUrl(child, '100x100')
+    const isPre = age < PRE_MAX_AGE
+
+    return (
+      <li
+        key={child.id}
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 border-b border-border/60 last:border-b-0"
+      >
+        <img
+          src={photoUrl || undefined}
+          alt={`Foto de ${child.name}`}
+          width={40}
+          height={40}
+          loading="lazy"
+          className="h-10 w-10 rounded-full object-cover shrink-0 bg-slate-100 dark:bg-slate-800"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium truncate">
+            {child.name}
+            {isPre && (
+              <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+                {age} {age === 1 ? 'ano' : 'anos'}
+              </span>
+            )}
+          </p>
+          <p className="text-[11px] text-muted-foreground truncate">
+            {family.reference_name}
+            {entrega && !entrega.present && entrega.receiver_name
+              ? ` — recebido por ${entrega.receiver_name}`
+              : ''}
+          </p>
+        </div>
+
+        {canLaunch ? (
+          <div className="flex items-center gap-2 shrink-0">
+            {entrega ? (
+              <>
+                <Badge
+                  variant="outline"
+                  className={
+                    entrega.present
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                      : 'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900'
+                  }
+                >
+                  {entrega.present ? 'Entregue' : `Recebido por ${entrega.receiver_name || '—'}`}
+                </Badge>
+                {!entrega.present && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => {
+                      setEditingChildId(editingChildId === child.id ? null : child.id)
+                      setEditingName(entrega.receiver_name || '')
+                    }}
+                    aria-label={`Editar quem recebeu a sacolinha de ${child.name}`}
+                  >
+                    Editar
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => toggleDelivery(child, family, entrega)}
+                  aria-label={`Desmarcar entrega da sacolinha de ${child.name}`}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => toggleDelivery(child, family, null)}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                  aria-label={`Marcar entrega da sacolinha de ${child.name}`}
+                >
+                  <Check className="h-4 w-4 mr-1" aria-hidden="true" />
+                  Entregue
+                </Button>
+                {/* Registro sem a criança presente: abre direto o campo de
+                    quem recebeu (salva present=false + receiver_name). */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => openReceiverForChild(child.id)}
+                  aria-label={`Registrar entrega da sacolina de ${child.name} sem a criança presente`}
+                >
+                  Sem a criança
+                </Button>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="shrink-0">
+            {entrega ? (
+              <Badge
+                variant="outline"
+                className={
+                  entrega.present
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                    : 'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900'
+                }
+              >
+                {entrega.present ? 'Entregue' : `Recebido por ${entrega.receiver_name || '—'}`}
+              </Badge>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">Não entregue</span>
+            )}
+          </div>
+        )}
+
+        {/* Campo "quem recebeu" — abre ao registrar entrega sem a criança presente.
+            Também serve para editar o nome depois (mesmo campo). */}
+        {editingChildId === child.id && (
+          <div className="w-full pt-1 pl-[52px] space-y-1.5">
+            <Label htmlFor={`receiver-${child.id}`} className="text-xs">
+              Quem recebeu a sacolinha (a criança não está presente)
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id={`receiver-${child.id}`}
+                value={editingName}
+                onChange={(e) => setEditingName(e.target.value)}
+                placeholder="Nome de quem recebeu"
+                autoComplete="off"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving}
+                onClick={saveReceiverName}
+                className="bg-sky-600 hover:bg-sky-700 text-white shrink-0"
+              >
+                Salvar
+              </Button>
+            </div>
+          </div>
+        )}
+      </li>
+    )
+  }
+
+  /** Alternativa de registro sem a criança presente: para uma criança SEM
+      marcação, o operador pode registrar direto o nome de quem recebeu. */
+  const openReceiverForChild = (childId: string) => {
+    setEditingChildId(childId)
+    setEditingName('')
+  }
+
+  const renderGroup = (
+    title: string,
+    pairs: Array<{ child: Family['children'][number]; family: Family }>,
+    isPreGroup: boolean,
+  ) => (
+    <section className="rounded-lg border bg-card">
+      <header className="flex items-center justify-between gap-2 px-3 py-2 border-b bg-muted/40 rounded-t-lg">
+        <h3 className="text-sm font-semibold flex items-center gap-1.5">
+          {isPreGroup ? (
+            <Baby className="h-4 w-4 text-rose-500" aria-hidden="true" />
+          ) : (
+            <Gift className="h-4 w-4 text-rose-500" aria-hidden="true" />
+          )}
+          {title}
+        </h3>
+        <span className="text-xs text-muted-foreground">
+          {pairs.length} {pairs.length === 1 ? 'criança' : 'crianças'}
+        </span>
+      </header>
+      {pairs.length === 0 ? (
+        <p className="px-3 py-3 text-xs text-muted-foreground">Nenhuma criança neste grupo.</p>
+      ) : (
+        <ul className="divide-y divide-border/60">{pairs.map(renderChildRow)}</ul>
+      )}
+    </section>
+  )
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Gift className="h-5 w-5 text-rose-600" />
+            Lista de Entrega de Sacolinhas — por criança
+          </DialogTitle>
+          <DialogDescription>
+            {totalDelivered} de {totalChildren} sacolinhas marcadas como entregues.{' '}
+            {canLaunch
+              ? 'Toque em "Entregue" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
+              : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
+          </DialogDescription>
+        </DialogHeader>
+
+        {!canLaunch && (
+          <div role="alert" className="flex items-start gap-2 text-sm text-muted-foreground">
+            <Lock className="h-4 w-4 mt-0.5 text-rose-600 shrink-0" />
+            <p>
+              Somente visualização — peça a um Administrador para liberar a marcação em
+              Configurações.
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-4">
+          {renderGroup('Pré (menos de 5 anos)', groups.pre, true)}
+          {groups.salas.map((sala) =>
+            renderGroup(classroomLabel(sala), groups.bySala.get(sala)!, false),
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
