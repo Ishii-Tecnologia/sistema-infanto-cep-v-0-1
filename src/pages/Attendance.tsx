@@ -8,7 +8,12 @@ import {
   rosterParticipantName,
 } from '@/services/classroomRoster'
 import { Family, Lesson, Child, ClassroomId, AttendanceStatus, Attendance } from '@/types'
-import { formatClassroomAgeRange, formatDate, getClassroomBadge } from '@/lib/academic'
+import {
+  calculateCurrentAge,
+  formatClassroomAgeRange,
+  formatDate,
+  getClassroomBadge,
+} from '@/lib/academic'
 import { useAcademic } from '@/contexts/AcademicContext'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -599,6 +604,12 @@ export default function AttendancePage() {
                       <p className="font-bold text-sm text-slate-900 dark:text-slate-100 leading-tight">
                         {child.name}
                       </p>
+                      {child.birth_date ? (
+                        <p className="text-[11px] text-muted-foreground leading-tight mt-0.5">
+                          Nasc. {formatDate(child.birth_date)} ·{' '}
+                          {calculateCurrentAge(child.birth_date)} anos
+                        </p>
+                      ) : null}
                       {child.allergies ? (
                         <p className="text-[11px] text-rose-600 font-semibold flex items-center gap-1 mt-0.5">
                           <AlertCircle className="h-3 w-3" /> Alergia: {child.allergies}
