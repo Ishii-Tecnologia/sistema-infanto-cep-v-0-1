@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Baby, Check, Gift, Lock, X } from 'lucide-react'
+import { Baby, Check, Gift, Lock, Search, X } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Family, ClassroomId, CLASSROOMS } from '@/types'
 import { calculateCurrentAge } from '@/lib/academic'
+import { normalizeSearchText } from '@/lib/familySearch'
 import { photoDisplayUrl } from '@/services/photos'
 import { NatalEntregaCrianca, natalEntregasCriancaService } from '@/services/natalEntregasCrianca'
 import { useToast } from '@/hooks/use-toast'
@@ -50,13 +51,10 @@ interface NatalDeliveryListProps {
 
 /** Nome de sala amigável a partir do ClassroomId (fallback para o valor cru). */
 function classroomLabel(id: ClassroomId | string): string {
-  const labels: Record<string, string> = {
-    a: 'Sala A',
-    b: 'Sala B',
-    c: 'Sala C',
-    d: 'Sala D',
-  }
-  return labels[id] || String(id)
+  const letter = String(id || '')
+    .trim()
+    .toUpperCase()
+  return letter ? `Sala ${letter}` : String(id)
 }
 
 export function NatalDeliveryList({
@@ -73,6 +71,9 @@ export function NatalDeliveryList({
   // Criança cuja marcação está aberta para edição do nome de quem recebeu
   const [editingChildId, setEditingChildId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
+  // Busca local por nome da criança (sobre os dados já carregados)
+  const [query, setQuery] = useState('')
+  const searchTerm = normalizeSearchText(query.trim())
 
   useEffect(() => {
     const map = new Map<string, NatalEntregaCrianca>()
@@ -368,6 +369,15 @@ export function NatalDeliveryList({
     setEditingName('')
   }
 
+  const matchesSearch = (pair: { child: Family['children'][number]; family: Family }) =>
+    !searchTerm || normalizeSearchText(pair.child.name).includes(searchTerm)
+
+  const visiblePre = groups.pre.filter(matchesSearch)
+  const visibleSalas = groups.salas
+    .map((sala) => ({ sala, pairs: groups.bySala.get(sala)!.filter(matchesSearch) }))
+    .filter((g) => !searchTerm || g.pairs.length > 0)
+  const noSearchResults = !!searchTerm && visiblePre.length === 0 && visibleSalas.length === 0
+
   const renderGroup = (
     title: string,
     pairs: Array<{ child: Family['children'][number]; family: Family }>,
@@ -411,6 +421,27 @@ export function NatalDeliveryList({
           </DialogDescription>
         </DialogHeader>
 
+        <div className="space-y-1.5">
+          <Label htmlFor="natal-busca-crianca" className="text-xs">
+            Buscar criança pelo nome
+          </Label>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              id="natal-busca-crianca"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar criança por nome..."
+              autoComplete="off"
+              className="pl-8"
+            />
+          </div>
+        </div>
+
         {!canLaunch && (
           <div role="alert" className="flex items-start gap-2 text-sm text-muted-foreground">
             <Lock className="h-4 w-4 mt-0.5 text-rose-600 shrink-0" />
@@ -422,9 +453,13 @@ export function NatalDeliveryList({
         )}
 
         <div className="space-y-4">
-          {renderGroup('Pré (menos de 5 anos)', groups.pre, true)}
-          {groups.salas.map((sala) =>
-            renderGroup(classroomLabel(sala), groups.bySala.get(sala)!, false),
+          {(!searchTerm || visiblePre.length > 0) &&
+            renderGroup('Pré (menos de 5 anos)', visiblePre, true)}
+          {visibleSalas.map(({ sala, pairs }) => renderGroup(classroomLabel(sala), pairs, false))}
+          {noSearchResults && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Nenhuma criança encontrada para "{query.trim()}".
+            </p>
           )}
         </div>
       </DialogContent>
