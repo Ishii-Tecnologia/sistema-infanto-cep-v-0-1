@@ -47,6 +47,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { getClassroomScope, ClassroomScope } from '@/services/classroomScope'
 import { useAuth } from '@/contexts/AuthContext'
+import { filterChildrenForClassroomRoster } from '@/lib/childRoomPlacement'
 import { extractFieldErrors, isAuthExpiredError } from '@/lib/pocketbase/errors'
 import ImageLightbox from '@/components/ImageLightbox'
 
@@ -154,8 +155,16 @@ export default function AttendancePage() {
       .then(([data, launchedIds, allFamilies, classChildren]) => {
         if (cancelled) return
         setLessons(data)
-        setChildren(classChildren)
-        childrenRef.current = classChildren
+        // Chamada lista somente crianças dentro da faixa etária da sala
+        // (idade em 01/03 do ano letivo — mesma regra da classificação).
+        const rosterChildren = filterChildrenForClassroomRoster(
+          classChildren,
+          selectedClassroom,
+          classrooms,
+          schoolYear.year,
+        )
+        setChildren(rosterChildren)
+        childrenRef.current = rosterChildren
         const launched = new Set(launchedIds)
         setLaunchedLessonIds(launched)
         // Roster da Sala D depende só das famílias — pode renderizar junto.
@@ -177,7 +186,7 @@ export default function AttendancePage() {
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
-  }, [schoolYear.year, academicLoading, selectedClassroom, classroomScope])
+  }, [schoolYear.year, academicLoading, selectedClassroom, classroomScope, classrooms])
 
   /**
    * Presenças da aula selecionada: dispara quando o efeito de carga definiu a
