@@ -275,28 +275,47 @@ function buildPageChildrenFilter(pageIds: string[], childFilter: string | null):
 }
 
 /**
- * Responsáveis + crianças de um lote de famílias, em paralelo, e o recorte
- * final do escopo. Devolve as famílias com guardians/children anexados.
+ * Quantos ids de família entram em cada filtro de responsáveis/crianças. Um
+ * filtro único com o cadastro inteiro (milhares de "family_id ?= ...") gera uma
+ * URL e uma consulta enormes; em lotes, as requisições correm em paralelo e
+ * cada uma fica pequena. O resultado é o mesmo.
  */
+const FAMILY_ID_CHUNK = 100
+
+function chunkIds(ids: string[], size: number): string[][] {
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size))
+  return chunks
+}
+
 async function attachChildrenToScopes(
   families: Family[],
   scopeValue: ClassroomScope,
   childFilter: string | null,
 ): Promise<Family[]> {
   const pageIds = families.map((f) => f.id)
-  const [guardians, children] = await Promise.all([
-    pageIds.length
-      ? pb.collection('guardians').getFullList<Guardian>({
-          filter: `family_id ?= "${pageIds.join('" || family_id ?= "')}"`,
-        })
-      : Promise.resolve([] as Guardian[]),
-    pageIds.length
-      ? pb.collection('children').getFullList<Child>({
+  const idChunks = chunkIds(pageIds, FAMILY_ID_CHUNK)
+  const [guardianLists, childLists] = await Promise.all([
+    Promise.all(
+      idChunks.map((chunk) =>
+        pb.collection('guardians').getFullList<Guardian>({
+          filter: `family_id ?= "${chunk.join('" || family_id ?= "')}"`,
+        }),
+      ),
+    ),
+    Promise.all(
+      idChunks.map((chunk) =>
+        pb.collection('children').getFullList<Child>({
           sort: 'name',
-          filter: buildPageChildrenFilter(pageIds, childFilter),
-        })
-      : Promise.resolve([] as Child[]),
+          filter: buildPageChildrenFilter(chunk, childFilter),
+        }),
+      ),
+    ),
   ])
+  // Cada família cai inteira em um único lote: a ordenação por nome das
+  // crianças e a ordem dos responsáveis por família são preservadas.
+  const guardians = guardianLists.flat()
+  const children = childLists.flat()
 
   const guardianMap = new Map<string, Guardian[]>()
   for (const g of guardians) {

@@ -58,13 +58,15 @@ function FestaNatalPageInner() {
       // sala/papel na lista — TODAS as famílias cadastradas aparecem para
       // qualquer usuário autenticado (a regra de papéis controla apenas o
       // lançamento da sacolinha, ver useFestaNatalAccess).
-      const [familyList, entregas, entregasCriancas] = await Promise.all([
+      // Famílias (com responsáveis/crianças, em lotes no serviço) e só os
+      // family_id dos lançamentos para o selo "Ok" — sem baixar foto/datas.
+      const [familyList, entregaIds, entregasCriancas] = await Promise.all([
         familyService.getAll('all'),
-        natalEntregasService.listAll(),
+        natalEntregasService.listFamilyIds(),
         natalEntregasCriancaService.listAll().catch(() => [] as NatalEntregaCrianca[]),
       ])
       setFamilies(familyList)
-      setEntregaFamilyIds(new Set(entregas.map((e) => e.family_id)))
+      setEntregaFamilyIds(new Set(entregaIds))
       setEntregasCriancas(entregasCriancas)
     } catch (err) {
       toast({

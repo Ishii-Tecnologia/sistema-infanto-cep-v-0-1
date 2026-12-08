@@ -32,6 +32,20 @@ export const natalEntregasService = {
     })
   },
 
+  /**
+   * Só os family_id dos lançamentos (selo "Ok" da Festa de Natal): payload
+   * mínimo, sem foto, operador nem datas. Lista completa, como listAll.
+   */
+  async listFamilyIds(): Promise<string[]> {
+    const rows = await pb
+      .collection('natal_entregas')
+      .getFullList<Pick<NatalEntrega, 'family_id'>>({
+        fields: 'family_id',
+        requestKey: null,
+      })
+    return rows.map((r) => r.family_id)
+  },
+
   async listByFamily(familyId: string): Promise<NatalEntrega[]> {
     return pb.collection('natal_entregas').getFullList<NatalEntrega>({
       filter: `family_id = "${familyId}"`,
