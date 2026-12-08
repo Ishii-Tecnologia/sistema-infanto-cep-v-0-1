@@ -151,10 +151,10 @@ onRecordUpdate((e) => {
   //
   // IMPORTANTE: dentro da transação NADA é gravado por txApp.save no registro
   // da solicitação — save via app re-entra neste hook (com e.auth = nil) e o
-  // guard de papel abaixo aborta a transação inteira com ForbiddenError.
+  // guard de papel acima aborta a transação inteira com ForbiddenError.
   // status/loan_id/decided_at são gravados por UPDATE SQL direto (não dispara
-  // hooks). E o fluxo externo não é continuado (return sem e.next()), para o
-  // PATCH original não regravar o registro por cima da transação.
+  // hooks), e o registro do callback é alinhado antes de e.next() para que o
+  // PocketBase finalize a gravação com os valores corretos.
   let savedLoanId = ''
   $app.runInTransaction(function (txApp) {
     // Recarrega o registro: o 'rec' do callback pode estar desatualizado em
@@ -225,13 +225,14 @@ onRecordUpdate((e) => {
       .execute()
     savedLoanId = loanRec.id
   })
-  // A transação já persistiu TUDO (status, decided_at, loan_id). O fluxo
-  // externo do PocketBase NÃO é continuado (return sem e.next()): regravar o
-  // registro do PATCH por cima do que a transação salvou zeraria loan_id e
-  // decided_at — exatamente o bug que perdia o vínculo. 'rec' não é salvo
-  // aqui porque já foi salvo dentro da transação.
+  // A transação já persistiu o empréstimo e o estoque.
+  // Para o PocketBase concluir a requisição e gravar o registro normalmente
+  // (sem o aviso de handler que finaliza sem chamar e.next()), alinhamos o
+  // registro com o status, loan_id e decided_at antes de e.next() incondicional.
   if (savedLoanId !== '') {
-    return
+    rec.set('status', 'aprovada')
+    rec.set('loan_id', savedLoanId)
+    rec.set('decided_at', new Date().toISOString())
   }
   e.next()
 }, 'didactic_requests')
