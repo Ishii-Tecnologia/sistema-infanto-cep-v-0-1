@@ -210,6 +210,24 @@ export function NatalFamilyDialog({
     )
   }, [family, entregaFamilyIds, entregasCriancas])
 
+  /**
+   * Contador "X de Y sacolinhas entregues" (v0.0.305): X = crianças ATIVAS da
+   * família com marcação na Lista de Entrega por criança; Y = total de crianças
+   * ativas (mesma lista usada pela árvore/selo). Derivado das props — sem
+   * consultas. Com lançamento antigo POR FAMÍLIA, a família já está entregue
+   * inteira, então o contador mostra Y de Y.
+   */
+  const activeChildren = useMemo(
+    () => (family?.children || []).filter((c) => c.active !== false),
+    [family],
+  )
+  const totalActive = activeChildren.length
+  const deliveredActive = useMemo(() => {
+    const ids = deliveredChildIds(entregasCriancas)
+    return activeChildren.filter((c) => ids.has(c.id)).length
+  }, [activeChildren, entregasCriancas])
+  const shownDelivered = entregas.length > 0 ? totalActive : deliveredActive
+
   return (
     <Dialog open={!!family} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -409,6 +427,18 @@ export function NatalFamilyDialog({
               <p className="text-[11px] font-semibold text-muted-foreground uppercase">
                 Lançamentos desta família
               </p>
+              {totalActive > 0 && (
+                <p
+                  className={`text-xs font-medium ${
+                    familyComplete
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-muted-foreground'
+                  }`}
+                  data-testid="sacolinhas-contador"
+                >
+                  {shownDelivered} de {totalActive} sacolinhas entregues
+                </p>
+              )}
               {!canLaunch && (
                 <p className="mb-2 flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
                   <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
