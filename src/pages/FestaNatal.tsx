@@ -296,17 +296,11 @@ function FestaNatalPageInner() {
           onClose={() => setDeliveryListOpen(false)}
           onEntregasChanged={() => {
             // Recarrega apenas as marcações por criança (sem refetch de
-            // famílias) e atualiza o selo "Ok" das famílias em memória.
+            // famílias). O selo "Ok" é derivado destas marcações na renderização
+            // (isFamilyOk): todas as crianças ativas entregues => selo.
             natalEntregasCriancaService
               .listAll()
-              .then((list) => {
-                setEntregasCriancas(list)
-                setEntregaFamilyIds((prev) => {
-                  const next = new Set(prev)
-                  for (const e of list) next.add(e.family_id)
-                  return next
-                })
-              })
+              .then((list) => setEntregasCriancas(list))
               .catch(() => undefined)
           }}
         />
