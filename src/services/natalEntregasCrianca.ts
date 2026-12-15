@@ -93,3 +93,37 @@ export function isNatalFamilyComplete(
   const activeChildren = (family.children || []).filter((c) => c.active !== false)
   return activeChildren.length > 0 && activeChildren.every((c) => entregasCriancas.has(c.id))
 }
+
+/**
+ * Nome a exibir no destaque "Quem está recebendo a sacolinha" da ficha da
+ * família (v0.0.304): quando a família tem marcações na Lista de Entrega por
+ * criança, mostra quem EFETIVAMENTE recebeu a sacolinha mais recente —
+ *   - entrega normal ("Entregar", present=true): o responsável principal do
+ *     cadastro (o nome que sempre foi exibido);
+ *   - criança ausente (present=false): o nome digitado em "Quem recebeu a
+ *     sacolinha" (receiver_name da marcação).
+ * A marcação mais recente é a primeira na lista (listAll ordena por -created;
+ * na dúvida, desempate por delivered_at/created). Sem nenhuma marcação para a
+ * família, devolve undefined => a ficha mantém o comportamento antigo
+ * (primeiro responsável do cadastro, critério do lançamento por família).
+ */
+export function natalReceivingName(
+  family: Pick<Family, 'id' | 'children' | 'guardians'>,
+  entregasCriancas: readonly NatalEntregaCrianca[],
+): string | undefined {
+  const childIds = new Set((family.children || []).map((c) => c.id))
+  let latest: NatalEntregaCrianca | null = null
+  for (const e of entregasCriancas) {
+    if (e.family_id !== family.id || !childIds.has(e.child_id)) continue
+    if (
+      !latest ||
+      e.delivered_at > latest.delivered_at ||
+      (e.delivered_at === latest.delivered_at && e.created > latest.created)
+    ) {
+      latest = e
+    }
+  }
+  if (!latest) return undefined
+  if (!latest.present && latest.receiver_name.trim()) return latest.receiver_name.trim()
+  return family.guardians?.[0]?.name || undefined
+}

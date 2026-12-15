@@ -26,6 +26,7 @@ import {
   NatalEntregaCrianca,
   deliveredChildIds,
   isNatalFamilyComplete,
+  natalReceivingName,
 } from '@/services/natalEntregasCrianca'
 import natalTreeImg from '@/assets/image-80489.png'
 
@@ -106,11 +107,19 @@ export function NatalFamilyDialog({
   // Excluir lançamento: só admin autorizado (some no modo somente visualização).
   const canDeleteEntrega = canLaunch && hasRole(['admin'])
   const familyId = family?.id
-  // "Quem está recebendo a sacolinha": responsável principal (primeiro da
-  // lista, sem reordenação no serviço). Família sem responsável => undefined
-  // e a linha mostra "—" sem quebrar.
-  const primaryGuardian = family?.guardians?.[0]
-  const receivingName = primaryGuardian?.name || '—'
+  // "Quem está recebendo a sacolinha" (v0.0.304): reflete a Lista de Entrega
+  // por criança — quando a família tem marcações, mostra quem EFETIVAMENTE
+  // recebeu a sacolinha mais recente (responsável do cadastro na entrega
+  // normal "Entregar"; o nome digitado em "Quem recebeu a sacolinha" quando a
+  // criança estava ausente). Sem nenhuma marcação por criança, mantém o
+  // comportamento antigo: responsável principal (primeiro da lista, sem
+  // reordenação no serviço) — critério do lançamento antigo por família.
+  // Derivado da prop entregasCriancas (mantida viva pela página via
+  // onEntregasChanged da Lista de Entrega): atualiza ao vivo, sem consultas.
+  const receivingName = useMemo(() => {
+    if (!family) return '—'
+    return natalReceivingName(family, entregasCriancas) || family.guardians?.[0]?.name || '—'
+  }, [family, entregasCriancas])
 
   /** Exclui o lançamento confirmado e remove a linha da lista local. */
   const handleConfirmDelete = async () => {
