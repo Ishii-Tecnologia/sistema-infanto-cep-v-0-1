@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Eye, Gift, Phone, Trash2, Percent, Sparkles } from 'lucide-react'
+import { Eye, Phone, Trash2, Percent, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -18,7 +18,6 @@ import { useAuth } from '@/contexts/AuthContext'
 import { natalEntregasService, formatNatalDateTime, NatalEntrega } from '@/services/natalEntregas'
 import { photoDisplayUrl } from '@/services/photos'
 import { ImageLightbox } from '@/components/ImageLightbox'
-import { NatalLaunchDialog } from '@/components/natal/NatalLaunchDialog'
 import { isChildEligible, isChildAgeExempt } from '@/services/natalEligibility'
 import { ageLabelFromBirthDate } from '@/services/natalAge'
 import { useAcademic } from '@/contexts/AcademicContext'
@@ -56,10 +55,12 @@ interface NatalFamilyDialogProps {
 /* ageLabelFromBirthDate: helper em services/natalAge.ts */
 
 /**
- * Ficha da família na Festa de Natal: responsáveis, crianças, lançamentos e
- * botão de lançar. Cliques nas fotos de responsáveis abrem o mesmo lightbox
- * ampliado usado no cadastro de famílias (ImageLightbox), que funciona sobre
- * modal Radix (pointer-events-auto no root).
+ * Ficha da família na Festa de Natal: responsáveis, crianças e lançamentos
+ * antigos por família (somente leitura — o lançamento de sacolinha é feito
+ * EXCLUSIVAMENTE pela Lista de Entrega por criança, NatalDeliveryList; o botão
+ * "Lançar Sacolinha" saiu da ficha). Cliques nas fotos de responsáveis abrem o
+ * mesmo lightbox ampliado usado no cadastro de famílias (ImageLightbox), que
+ * funciona sobre modal Radix (pointer-events-auto no root).
  *
  * Elegibilidade da sacolinha: ELEGÍVEL = ISENTA por idade (idade — na data de
  * referência configurada — menor que a Idade Mín. da Sala A) OU percentual de
@@ -70,15 +71,11 @@ interface NatalFamilyDialogProps {
  * /festa-natal, sem requisições por abertura de ficha (v0.0.235; a regra
  * v0.0.229 de recarregar dados ao abrir o diálogo é cumprida pelo refetch no
  * mount da página). O percentual só é critério para quem NÃO é isento por
- * idade.
- * Crianças não elegíveis aparecem com selo "X% de presença — abaixo do mínimo"
- * e o NatalLaunchDialog recebe apenas as elegíveis.
+ * idade. Crianças não elegíveis aparecem com selo
+ * "X% de presença — abaixo do mínimo".
  *
  * Quando canLaunch é false, a ficha abre em modo somente visualização: o botão
- * de lançar é substituído por um aviso discreto ("Somente visualização") e o
- * botão de excluir lançamento também fica oculto. O NatalLaunchDialog mantém a
- * própria guarda como defesa adicional — abrir o diálogo sem canLaunch nunca
- * acontece por aqui.
+ * de excluir lançamento fica oculto (o aviso da seção de lançamentos explica).
  */
 export function NatalFamilyDialog({
   family,
@@ -90,7 +87,6 @@ export function NatalFamilyDialog({
 }: NatalFamilyDialogProps) {
   const { toast } = useToast()
   const [entregas, setEntregas] = useState<NatalEntrega[]>([])
-  const [launchOpen, setLaunchOpen] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<{
     src: string
     title?: string
@@ -159,7 +155,6 @@ export function NatalFamilyDialog({
   }
 
   useEffect(() => {
-    setLaunchOpen(false)
     setLightboxImage(null)
     setEntregaToDelete(null)
     if (familyId) loadEntregas(familyId)
@@ -187,23 +182,6 @@ export function NatalFamilyDialog({
       description: relationshipOrSala,
     })
   }
-
-  /**
-   * Crianças ELEGÍVEIS desta família: percentual >= mínimo configurado OU
-   * ISENTAS por idade (idade — na data de referência configurada — menor que a
-   * Idade Mín. da Sala A). Criança sem dado de presença é tratada como elegível
-   * (não bloqueia) — ver isChildEligible/isChildAgeExempt em
-   * services/natalEligibility.
-   */
-  const eligibleChildren = useMemo(
-    () =>
-      (family?.children || []).filter((c) => {
-        const info = pctByChild[c.id]
-        const ageExempt = isChildAgeExempt(c.birth_date, salaAMinAge, ageRef.dd, ageRef.mm)
-        return ageExempt || isChildEligible(info?.pct, minPct)
-      }),
-    [family, pctByChild, minPct, salaAMinAge, ageRef],
-  )
 
   /**
    * Ícone de árvore de Natal da FICHA (v0.0.302): MESMO critério do selo "Ok"
@@ -409,22 +387,14 @@ export function NatalFamilyDialog({
               </div>
             </div>
 
-            <div className="pt-2">
-              {canLaunch ? (
-                <Button
-                  onClick={() => setLaunchOpen(true)}
-                  className="bg-rose-600 hover:bg-rose-700 text-white"
-                >
-                  <Gift className="h-4 w-4 mr-2" />
-                  Lançar Sacolinha
-                </Button>
-              ) : (
+            {!canLaunch && (
+              <div className="pt-2">
                 <p className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                   Somente visualização
                 </p>
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="space-y-2 pt-2">
               <p className="text-[11px] font-semibold text-muted-foreground uppercase">
@@ -540,23 +510,6 @@ export function NatalFamilyDialog({
                 </DialogFooter>
               </DialogContent>
             </Dialog>
-
-            {launchOpen && (
-              <NatalLaunchDialog
-                family={family}
-                eligibleChildren={eligibleChildren}
-                minPresencePct={minPct}
-                pctByChild={pctByChild}
-                salaAMinAge={salaAMinAge}
-                ageRef={ageRef}
-                pctLoading={pctLoading}
-                onClose={() => setLaunchOpen(false)}
-                onSaved={() => {
-                  setLaunchOpen(false)
-                  loadEntregas(family.id)
-                }}
-              />
-            )}
           </>
         )}
       </DialogContent>
