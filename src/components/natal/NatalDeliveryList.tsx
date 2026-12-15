@@ -398,6 +398,20 @@ export function NatalDeliveryList({
               >
                 Salvar
               </Button>
+              {/* Cancela a edição sem gravar nada e descarta o texto digitado */}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={saving}
+                onClick={() => {
+                  setEditingChildId(null)
+                  setEditingName('')
+                }}
+                className="shrink-0"
+              >
+                Voltar
+              </Button>
             </div>
           </div>
         )}
