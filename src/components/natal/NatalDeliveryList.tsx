@@ -348,9 +348,9 @@ export function NatalDeliveryList({
                   size="sm"
                   disabled={saving}
                   onClick={() => openReceiverForChild(child.id)}
-                  aria-label={`Registrar entrega da sacolina de ${child.name} sem a criança presente`}
+                  aria-label={`Registrar entrega da sacolina de ${child.name} com criança ausente`}
                 >
-                  Sem a criança
+                  Criança ausente
                 </Button>
               </>
             )}
