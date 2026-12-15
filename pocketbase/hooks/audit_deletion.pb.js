@@ -345,6 +345,11 @@ routerAdd('POST', '/backend/v1/infanto-cep/expurgo-logs', (e) => {
     throw new BadRequestError('Data limite de expurgo inválida ou não informada.')
   }
 
+  // A data vem do corpo da requisição: só é interpolada no filtro se tiver o formato exato de data/hora
+  if (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?$/.test(cutoffDate)) {
+    throw new BadRequestError('Data limite de expurgo inválida ou não informada.')
+  }
+
   const logsCol = e.app.findCollectionByNameOrId('logs_exclusao')
   const limitDateStr = cutoffDate.includes('T')
     ? cutoffDate.replace('T', ' ')
@@ -357,11 +362,10 @@ routerAdd('POST', '/backend/v1/infanto-cep/expurgo-logs', (e) => {
   for (;;) {
     const batch = e.app.findRecordsByFilter(
       'logs_exclusao',
-      `created < {:cutoff}`,
+      `created < "${limitDateStr}"`,
       '-created',
       BATCH_SIZE,
       0,
-      { cutoff: limitDateStr },
     )
 
     if (!batch.length) break
