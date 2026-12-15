@@ -211,7 +211,7 @@ export function NatalFamilyDialog({
   }, [family, entregaFamilyIds, entregasCriancas])
 
   /**
-   * Contador "X de Y sacolinhas entregues" (v0.0.305): X = crianças ATIVAS da
+   * Contador "X de Y sacolinha(s) entregue(s)" (v0.0.306): X = crianças ATIVAS da
    * família com marcação na Lista de Entrega por criança; Y = total de crianças
    * ativas (mesma lista usada pela árvore/selo). Derivado das props — sem
    * consultas. Com lançamento antigo POR FAMÍLIA, a família já está entregue
@@ -436,18 +436,13 @@ export function NatalFamilyDialog({
                   }`}
                   data-testid="sacolinhas-contador"
                 >
-                  {shownDelivered} de {totalActive} sacolinhas entregues
+                  {shownDelivered} de {totalActive} sacolinha(s) entregue(s)
                 </p>
               )}
               {!canLaunch && (
                 <p className="mb-2 flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
                   <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   Somente visualização — seu papel não tem permissão para lançar sacolinhas.
-                </p>
-              )}
-              {entregas.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  {familyComplete ? 'Sacolas entregues.' : 'Nenhuma sacolinha lançada ainda.'}
                 </p>
               )}
               {entregas.map((e) => {
