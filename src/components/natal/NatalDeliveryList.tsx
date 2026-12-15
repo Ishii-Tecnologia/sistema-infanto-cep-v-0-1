@@ -15,6 +15,7 @@ import { Family, ClassroomId, CLASSROOMS } from '@/types'
 import { calculateCurrentAge } from '@/lib/academic'
 import { normalizeSearchText } from '@/lib/familySearch'
 import { photoDisplayUrl } from '@/services/photos'
+import { ImageLightbox } from '@/components/ImageLightbox'
 import { NatalEntregaCrianca, natalEntregasCriancaService } from '@/services/natalEntregasCrianca'
 import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
@@ -74,6 +75,25 @@ export function NatalDeliveryList({
   // Busca local por nome da criança (sobre os dados já carregados)
   const [query, setQuery] = useState('')
   const searchTerm = normalizeSearchText(query.trim())
+  // Foto ampliada no lightbox (mesmo componente do cadastro de Famílias e da
+  // ficha da família na Festa de Natal).
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string
+    title: string
+    description?: string
+  } | null>(null)
+
+  /** Abre o lightbox com a foto ampliada da criança (arquivo novo ou Base64 legado). */
+  const openChildPhotoLightbox = (child: Family['children'][number], family: Family) => {
+    // Versão cheia (sem thumb) — o thumb 100x100 fica só no avatar da lista.
+    const photoSrc = photoDisplayUrl(child)
+    if (!photoSrc) return
+    setLightboxImage({
+      src: photoSrc,
+      title: child.name,
+      description: family.reference_name,
+    })
+  }
 
   useEffect(() => {
     const map = new Map<string, NatalEntregaCrianca>()
@@ -212,6 +232,7 @@ export function NatalDeliveryList({
     const saving = savingChildId === child.id
     const age = calculateCurrentAge(child.birth_date || '')
     const photoUrl = photoDisplayUrl(child, '100x100')
+    const fullPhotoUrl = photoDisplayUrl(child)
     const isPre = age < PRE_MAX_AGE
 
     return (
@@ -219,14 +240,36 @@ export function NatalDeliveryList({
         key={child.id}
         className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 border-b border-border/60 last:border-b-0"
       >
-        <img
-          src={photoUrl || undefined}
-          alt={`Foto de ${child.name}`}
-          width={40}
-          height={40}
-          loading="lazy"
-          className="h-10 w-10 rounded-full object-cover shrink-0 bg-slate-100 dark:bg-slate-800"
-        />
+        {fullPhotoUrl ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              openChildPhotoLightbox(child, family)
+            }}
+            className="shrink-0 rounded-full cursor-pointer transition-transform hover:scale-105 hover:ring-2 hover:ring-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            title={`Clique para ampliar a foto de ${child.name}`}
+            aria-label={`Ampliar foto de ${child.name}`}
+          >
+            <img
+              src={photoUrl || fullPhotoUrl}
+              alt={`Foto de ${child.name}`}
+              width={40}
+              height={40}
+              loading="lazy"
+              className="h-10 w-10 rounded-full object-cover bg-slate-100 dark:bg-slate-800"
+            />
+          </button>
+        ) : (
+          <img
+            src={photoUrl || undefined}
+            alt={`Foto de ${child.name}`}
+            width={40}
+            height={40}
+            loading="lazy"
+            className="h-10 w-10 rounded-full object-cover shrink-0 bg-slate-100 dark:bg-slate-800"
+          />
+        )}
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium truncate">
             {child.name}
@@ -406,63 +449,77 @@ export function NatalDeliveryList({
   )
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Gift className="h-5 w-5 text-rose-600" />
-            Lista de Entrega de Sacolinhas — por criança
-          </DialogTitle>
-          <DialogDescription>
-            {totalDelivered} de {totalChildren} sacolinhas marcadas como entregues.{' '}
-            {canLaunch
-              ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
-              : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open onOpenChange={(o) => !o && onClose()}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Gift className="h-5 w-5 text-rose-600" />
+              Lista de Entrega de Sacolinhas — por criança
+            </DialogTitle>
+            <DialogDescription>
+              {totalDelivered} de {totalChildren} sacolinhas marcadas como entregues.{' '}
+              {canLaunch
+                ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
+                : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="natal-busca-crianca" className="text-xs">
-            Buscar criança pelo nome
-          </Label>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              id="natal-busca-crianca"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar criança por nome..."
-              autoComplete="off"
-              className="pl-8"
-            />
+          <div className="space-y-1.5">
+            <Label htmlFor="natal-busca-crianca" className="text-xs">
+              Buscar criança pelo nome
+            </Label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="natal-busca-crianca"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar criança por nome..."
+                autoComplete="off"
+                className="pl-8"
+              />
+            </div>
           </div>
-        </div>
 
-        {!canLaunch && (
-          <div role="alert" className="flex items-start gap-2 text-sm text-muted-foreground">
-            <Lock className="h-4 w-4 mt-0.5 text-rose-600 shrink-0" />
-            <p>
-              Somente visualização — peça a um Administrador para liberar a marcação em
-              Configurações.
-            </p>
-          </div>
-        )}
-
-        <div className="space-y-4">
-          {(!searchTerm || visiblePre.length > 0) &&
-            renderGroup('Pré (menos de 5 anos)', visiblePre, true)}
-          {visibleSalas.map(({ sala, pairs }) => renderGroup(classroomLabel(sala), pairs, false))}
-          {noSearchResults && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Nenhuma criança encontrada para "{query.trim()}".
-            </p>
+          {!canLaunch && (
+            <div role="alert" className="flex items-start gap-2 text-sm text-muted-foreground">
+              <Lock className="h-4 w-4 mt-0.5 text-rose-600 shrink-0" />
+              <p>
+                Somente visualização — peça a um Administrador para liberar a marcação em
+                Configurações.
+              </p>
+            </div>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
+
+          <div className="space-y-4">
+            {(!searchTerm || visiblePre.length > 0) &&
+              renderGroup('Pré (menos de 5 anos)', visiblePre, true)}
+            {visibleSalas.map(({ sala, pairs }) => renderGroup(classroomLabel(sala), pairs, false))}
+            {noSearchResults && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Nenhuma criança encontrada para "{query.trim()}".
+              </p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Foto ampliada — lightbox sobre o Dialog (pointer-events-auto no root,
+        clique no fundo fecha, ESC fecha; comportamento já resolvido no
+        componente compartilhado). */}
+      {lightboxImage && (
+        <ImageLightbox
+          src={lightboxImage.src}
+          title={lightboxImage.title}
+          description={lightboxImage.description}
+          onClose={() => setLightboxImage(null)}
+        />
+      )}
+    </>
   )
 }
