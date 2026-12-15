@@ -484,6 +484,12 @@ export function NatalFamilyDialog({
               })}
             </div>
 
+            <div className="flex justify-end pt-2">
+              <Button type="button" variant="outline" onClick={() => onClose()}>
+                Fechar
+              </Button>
+            </div>
+
             <Dialog
               open={!!entregaToDelete}
               onOpenChange={(o) => {
