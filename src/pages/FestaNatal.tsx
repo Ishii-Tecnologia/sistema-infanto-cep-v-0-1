@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Gift, Eye, Search, Users, Baby, RefreshCw, ListChecks } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -13,7 +13,12 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { VoiceTextInput } from '@/components/VoiceTextInput'
 import { NatalFamilyDialog } from '@/components/natal/NatalFamilyDialog'
 import { NatalDeliveryList } from '@/components/natal/NatalDeliveryList'
-import { NatalEntregaCrianca, natalEntregasCriancaService } from '@/services/natalEntregasCrianca'
+import {
+  NatalEntregaCrianca,
+  deliveredChildIds,
+  isNatalFamilyComplete,
+  natalEntregasCriancaService,
+} from '@/services/natalEntregasCrianca'
 import natalTreeImg from '@/assets/image-80489.png'
 import { useFestaNatalAccess } from '@/hooks/useFestaNatalAccess'
 import { NatalPctProvider, useNatalPct } from '@/contexts/NatalPctContext'
@@ -85,6 +90,22 @@ function FestaNatalPageInner() {
   }, [])
 
   const filtered = families.filter((f) => familyMatchesSearch(f, search))
+
+  /**
+   * Selo "Ok" (árvore de Natal) — MESMO critério da ficha (v0.0.301/0.302):
+   * lançamento antigo por família OU todas as crianças ativas da família
+   * entregues pela Lista de Entrega. Derivado AQUI da lista de marcações
+   * (entregasCriancas), que o modal da Lista de Entrega refresca via
+   * onEntregasChanged — sem refetch de famílias.
+   */
+  const deliveredChildren = useMemo(() => deliveredChildIds(entregasCriancas), [entregasCriancas])
+  const completeFamilyIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const fam of families) {
+      if (isNatalFamilyComplete(fam, entregaFamilyIds, deliveredChildren)) set.add(fam.id)
+    }
+    return set
+  }, [families, entregaFamilyIds, deliveredChildren])
 
   // Totais da lista COMPLETA carregada do banco — ficam fixos no topo e NÃO
   // mudam com a busca, para o usuário ver sempre o tamanho da lista inteira.
@@ -231,7 +252,7 @@ function FestaNatalPageInner() {
                     <Badge variant="outline" className="text-xs">
                       {fam.children?.length || 0} criança(s)
                     </Badge>
-                    {entregaFamilyIds.has(fam.id) && (
+                    {completeFamilyIds.has(fam.id) && (
                       <div className="flex items-center gap-1.5">
                         <img
                           src={natalTreeImg}
@@ -285,6 +306,8 @@ function FestaNatalPageInner() {
         family={selected}
         onClose={handleCloseFamily}
         onEntregasChanged={handleEntregasChanged}
+        entregasCriancas={entregasCriancas}
+        entregaFamilyIds={entregaFamilyIds}
         canLaunch={!accessLoading && canLaunch}
       />
 

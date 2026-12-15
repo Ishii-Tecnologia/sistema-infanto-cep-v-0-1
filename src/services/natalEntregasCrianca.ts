@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { Family } from '@/types'
 
 /**
  * Registro de entrega INDIVIDUAL de sacolinha por criança (Festa de Natal).
@@ -60,4 +61,35 @@ export const natalEntregasCriancaService = {
 /** Mensagem amigável para falha de marcação (mesmo padrão dos outros modais). */
 export function friendlyEntregaCriancaError(err: unknown): string {
   return getErrorMessage(err)
+}
+
+/**
+ * Conjunto dos child_id que JÁ TÊM sacolinha marcada na Lista de Entrega
+ * (v0.0.301): a presença do registro em natal_entregas_criancas É a entrega —
+ * "present" só distingue criança presente de "recebido por outro" (ambas
+ * contam como entregue).
+ */
+export function deliveredChildIds(entregas: NatalEntregaCrianca[]): Set<string> {
+  return new Set(entregas.map((e) => e.child_id))
+}
+
+/**
+ * Critério do selo de árvore de Natal da FESTA DE NATAL (v0.0.301, agora
+ * também na ficha da família): a família completa tem o selo quando
+ *   a) tem lançamento antigo POR FAMÍLIA (coleção natal_entregas, critério
+ *      que sempre existiu — convive com o novo), OU
+ *   b) TODAS as suas crianças ATIVAS (active !== false) têm marcação na Lista
+ *      de Entrega por criança (natal_entregas_criancas).
+ * Criança ativa sem marcação => sem selo (nem na lista nem na ficha), mesmo
+ * quando as demais já têm. Família sem criança ativa segue o critério antigo
+ * (a), pois (b) fica vazio/true — sem falsos positivos.
+ */
+export function isNatalFamilyComplete(
+  family: Pick<Family, 'id' | 'children'>,
+  familyEntregadoIds: ReadonlySet<string>,
+  entregasCriancas: ReadonlySet<string>,
+): boolean {
+  if (familyEntregadoIds.has(family.id)) return true
+  const activeChildren = (family.children || []).filter((c) => c.active !== false)
+  return activeChildren.length > 0 && activeChildren.every((c) => entregasCriancas.has(c.id))
 }

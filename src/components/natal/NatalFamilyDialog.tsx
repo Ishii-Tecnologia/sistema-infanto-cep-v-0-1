@@ -23,6 +23,12 @@ import { isChildEligible, isChildAgeExempt } from '@/services/natalEligibility'
 import { ageLabelFromBirthDate } from '@/services/natalAge'
 import { useAcademic } from '@/contexts/AcademicContext'
 import { useNatalPct } from '@/contexts/NatalPctContext'
+import {
+  NatalEntregaCrianca,
+  deliveredChildIds,
+  isNatalFamilyComplete,
+} from '@/services/natalEntregasCrianca'
+import natalTreeImg from '@/assets/image-80489.png'
 
 interface NatalFamilyDialogProps {
   family: Family | null
@@ -34,6 +40,15 @@ interface NatalFamilyDialogProps {
    * nada; a lista de cards fica exatamente como estava).
    */
   onEntregasChanged?: (familyId: string, hasEntregas: boolean) => void
+  /**
+   * Marcações da Lista de Entrega POR CRIANÇA (v0.0.302): a página mantém esta
+   * lista viva (onEntregasChanged da Lista de Entrega) e a passa como prop — a
+   * ficha usa para o ícone de árvore ("todas as crianças entregues") sem fazer
+   * NENHUMA consulta nova por abertura.
+   */
+  entregasCriancas?: NatalEntregaCrianca[]
+  /** IDs com lançamento antigo POR FAMÍLIA (coleção natal_entregas) — selo que sempre existiu. */
+  entregaFamilyIds?: ReadonlySet<string>
   /** false => ficha em modo somente visualização (sem lançar/excluir). */
   canLaunch?: boolean
 }
@@ -69,6 +84,8 @@ export function NatalFamilyDialog({
   family,
   onClose,
   onEntregasChanged,
+  entregasCriancas = [],
+  entregaFamilyIds,
   canLaunch = true,
 }: NatalFamilyDialogProps) {
   const { toast } = useToast()
@@ -188,13 +205,43 @@ export function NatalFamilyDialog({
     [family, pctByChild, minPct, salaAMinAge, ageRef],
   )
 
+  /**
+   * Ícone de árvore de Natal da FICHA (v0.0.302): MESMO critério do selo "Ok"
+   * da lista principal — lançamento antigo por família OU todas as crianças
+   * ATIVAS da família com sacolinha marcada na Lista de Entrega. A lista de
+   * marcações vem da PÁGINA (prop entregasCriancas, mantida viva pelo
+   * onEntregasChanged da Lista de Entrega): ao marcar/desmarcar a última
+   * criança e reabrir a ficha, o ícone já reflete o estado atual sem
+   * recarregar a página.
+   */
+  const familyComplete = useMemo(() => {
+    if (!family) return false
+    return isNatalFamilyComplete(
+      family,
+      entregaFamilyIds ?? new Set<string>(),
+      deliveredChildIds(entregasCriancas),
+    )
+  }, [family, entregaFamilyIds, entregasCriancas])
+
   return (
     <Dialog open={!!family} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         {family && (
           <>
             <DialogHeader>
-              <DialogTitle>{family.reference_name}</DialogTitle>
+              <DialogTitle className="flex items-center justify-between gap-3">
+                <span className="truncate">{family.reference_name}</span>
+                {familyComplete && (
+                  <img
+                    src={natalTreeImg}
+                    alt=""
+                    title="Todas as sacolinhas desta família foram entregues"
+                    width={40}
+                    height={40}
+                    className="h-10 w-10 object-contain shrink-0"
+                  />
+                )}
+              </DialogTitle>
               <DialogDescription className="flex items-center gap-1.5">
                 <Phone className="h-3 w-3" />
                 {formatPhoneBR(family.primary_phone || '') || 'Sem telefone registrado'}
