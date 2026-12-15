@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T10:08:44.087Z",
+  "generatedAt": "2026-12-15T01:21:49.954Z",
   "collections": [
     {
       "name": "users",
@@ -1661,6 +1661,51 @@
       "indexes": [
         "CREATE UNIQUE INDEX idx_natal_entregas_criancas_child ON natal_entregas_criancas (child_id)",
         "CREATE INDEX idx_natal_entregas_criancas_family ON natal_entregas_criancas (family_id)"
+      ]
+    },
+    {
+      "name": "launched_lessons_cache",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "lesson_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lessons"
+        },
+        {
+          "name": "classroom",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["A", "B", "C", "D"]
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_llc_lesson_classroom ON launched_lessons_cache (lesson_id, classroom)",
+        "CREATE INDEX idx_llc_classroom ON launched_lessons_cache (classroom, created)"
       ]
     }
   ]
