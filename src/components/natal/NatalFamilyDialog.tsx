@@ -416,7 +416,9 @@ export function NatalFamilyDialog({
                 </p>
               )}
               {entregas.length === 0 && (
-                <p className="text-xs text-muted-foreground">Nenhuma sacolinha lançada ainda.</p>
+                <p className="text-xs text-muted-foreground">
+                  {familyComplete ? 'Sacolas entregues.' : 'Nenhuma sacolinha lançada ainda.'}
+                </p>
               )}
               {entregas.map((e) => {
                 const url = natalEntregasService.photoUrl(e, '400x400')
