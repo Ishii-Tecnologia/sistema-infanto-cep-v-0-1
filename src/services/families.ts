@@ -665,81 +665,19 @@ export const familyService = {
   },
 
   async delete(id: string): Promise<boolean> {
-    // 1. Busca todas as crianças vinculadas à família para limpar registros dependentes
-    try {
-      const children = await pb.collection('children').getFullList<Child>({
-        filter: `family_id = "${id}"`,
-      })
-
-      for (const child of children) {
-        // NOTA: book_loans NÃO é excluído (registro permanente do histórico de empréstimos).
-        // Apenas desvincula child_id dos empréstimos garantindo snapshot de child_name/classroom.
-        try {
-          const loans = await pb.collection('book_loans').getFullList<any>({
-            filter: `child_id = "${child.id}"`,
-          })
-          for (const loan of loans) {
-            const patch: Record<string, any> = { child_id: null }
-            if (!loan.child_name && child.name) patch.child_name = child.name
-            if (!loan.classroom && child.classroom) patch.classroom = child.classroom
-            await pb.collection('book_loans').update(loan.id, patch)
-          }
-        } catch (loanErr) {
-          console.warn('Erro ao desvincular empréstimos da criança excluída:', loanErr)
-        }
-
-        // Remove registros de frequência da criança
-        try {
-          const attendances = await pb.collection('attendances').getFullList({
-            filter: `child_id = "${child.id}"`,
-          })
-          for (const att of attendances) {
-            await pb.collection('attendances').delete(att.id)
-          }
-        } catch (attErr) {
-          console.warn('Erro ao remover presenças da criança:', attErr)
-        }
-
-        // Remove transações de DimDim da criança
-        try {
-          const txs = await pb.collection('dimdim_transactions').getFullList({
-            filter: `child_id = "${child.id}"`,
-          })
-          for (const tx of txs) {
-            await pb.collection('dimdim_transactions').delete(tx.id)
-          }
-        } catch (dimErr) {
-          console.warn('Erro ao remover transações dimdim da criança:', dimErr)
-        }
-
-        // Remove a criança
-        try {
-          await pb.collection('children').delete(child.id)
-        } catch (childErr) {
-          console.warn('Erro ao remover registro da criança:', childErr)
-        }
-      }
-    } catch (fetchChildrenErr) {
-      console.warn('Erro ao listar crianças para exclusão em cascata:', fetchChildrenErr)
-    }
-
-    // 2. Remove todos os guardiões vinculados à família
-    try {
-      const guardians = await pb.collection('guardians').getFullList<Guardian>({
-        filter: `family_id = "${id}"`,
-      })
-      for (const guardian of guardians) {
-        try {
-          await pb.collection('guardians').delete(guardian.id)
-        } catch (guardErr) {
-          console.warn('Erro ao remover guardião:', guardErr)
-        }
-      }
-    } catch (fetchGuardiansErr) {
-      console.warn('Erro ao listar guardiões para exclusão:', fetchGuardiansErr)
-    }
-
-    // 3. Exclui a família
+    // Exclusão direta da família: TODO o trabalho de cascata (crianças,
+    // responsáveis, presenças, transações DimDim, entregas de sacolinha e o
+    // log em logs_exclusao) acontece server-side, em UMA transação, pelos
+    // hooks cascade_delete_family.pb.js + audit_deletion.pb.js.
+    //
+    // Antes (v0.0.308 e anteriores) este método fazia a varredura no CLIENTE:
+    // buscar crianças, depois por criança buscar/desvincular empréstimos,
+    // buscar e apagar presenças e transações uma a uma, buscar e apagar
+    // responsáveis — dezenas de requisições HTTP por família grande, cada uma
+    // com sua regra de API — antes de sequer chamar o DELETE da família.
+    // Isso era a causa da exclusão demorar. O comportamento visível não muda:
+    // dependente apagado junto, log gravado, bloqueio (ex. empréstimo ativo)
+    // continua chegando como erro amigável.
     await pb.collection('families').delete(id)
     return true
   },

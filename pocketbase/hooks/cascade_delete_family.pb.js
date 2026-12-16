@@ -12,9 +12,10 @@
 //
 // 1. Antes de qualquer criança ser excluída (direta ou em cascata via família),
 //    os registros dependentes dela são removidos com log individual:
-//    book_loans, attendances, dimdim_transactions.
+//    attendances, dimdim_transactions e natal_entregas_criancas.
 // 2. Antes de qualquer família ser excluída, as entregas de sacolinha
-//    (natal_entregas) dela são removidas com log individual.
+//    (natal_entregas e natal_entregas_criancas) dela são removidas com log
+//    individual.
 // 3. A própria família e seus filhos diretos (guardians, children) seguem
 //    gerando log pelo hook padrão de auditoria (audit_deletion.pb.js).
 //
@@ -23,15 +24,38 @@
 //
 // NOTA: a JSVM executa cada callback em um pool separado — TODA a lógica fica
 // inline dentro dos callbacks (sem funções/constantes de nível superior).
+//
+// DESEMPENHO (v0.0.309):
+//  - findCollectionByNameOrId('logs_exclusao') saiu do laço: é buscada UMA vez
+//    por callback (consultas repetidas dentro do laço custavam uma varredura
+//    extra por registro apagado);
+//  - varredura em lotes de 100 com offset em vez de carregar tudo de uma vez
+//    (padrão aceito pela verificação de segurança deste projeto; o JSVM não
+//    aceita countRecords com filtro nem SQL direto);
+//  - natal_entregas_criancas entrou no hook da família — era apagada só pelo
+//    hook da criança (com delete por criança) ou não era apagada/logada;
+//  - o hook da criança SAI do laço no primeiro sinal de falha real: um erro
+//    em um dependente aborta a exclusão da criança (regra de negócio), então
+//    continuar apagando/logando os outros é trabalho perdido — e o usuário
+//    esperava o dobro do tempo para ver o toast de erro.
 
 // Crianças: limpa dependentes antes da exclusão
 onRecordBeforeDelete((e) => {
+  let falhou = false
   try {
     const app = e.app
     const childRec = e.record
     const authRecord = e.auth
     const childId = childRec.id
     const childName = childRec.getString('name') || childId
+
+    let logsCol = null
+    try {
+      logsCol = app.findCollectionByNameOrId('logs_exclusao')
+    } catch (err) {
+      console.error('Coleção logs_exclusao não encontrada:', err)
+      logsCol = null
+    }
 
     // NOTA: book_loans NÃO é mais excluído na remoção da criança/família
     // (registro permanente do histórico de empréstimos, com snapshot dos dados).
@@ -52,53 +76,81 @@ onRecordBeforeDelete((e) => {
           `${(rec.getString('type') || '').toUpperCase()} de ${rec.getFloat('amount')} DD`,
         details: (rec) => `Motivo: ${rec.getString('reason') || 'Sem motivo'}`,
       },
+      {
+        collection: 'natal_entregas_criancas',
+        filter: `child_id = "${childId}"`,
+        type: 'Entrega Sacolinha de Natal (Criança)',
+        identifier: (rec) => rec.getString('receiver_name') || rec.id,
+        details: (rec) => `Entrega de ${rec.getString('delivered_at')}`,
+      },
     ]
 
     for (const alvo of alvos) {
-      let records = []
-      try {
-        records = app.findRecordsByFilter(alvo.collection, alvo.filter, '-created', 5000, 0)
-      } catch (err) {
-        console.error(`Falha ao listar ${alvo.collection} de ${childId}:`, err)
-        continue
-      }
-      for (const rec of records) {
+      // Varredura em lotes de 100 com offset (padrão do projeto): evita
+      // carregar milhares de presenças de uma vez na memória da JSVM.
+      const BATCH = 100
+      for (;;) {
+        if (falhou) break
+        let records = []
         try {
-          app.delete(rec)
+          records = app.findRecordsByFilter(alvo.collection, alvo.filter, '-created', BATCH, 0)
         } catch (err) {
-          console.error(`Falha ao excluir ${alvo.collection} ${rec.id}:`, err)
-          continue
+          console.error(`Falha ao listar ${alvo.collection} de ${childId}:`, err)
+          break
         }
-        try {
-          const logsCol = app.findCollectionByNameOrId('logs_exclusao')
-          const logRec = new Record(logsCol)
-          if (authRecord) {
-            logRec.set('user_id', authRecord.id)
-            logRec.set(
-              'operator_name',
-              authRecord.getString('name') || authRecord.getString('email') || 'Operador',
-            )
-            logRec.set('operator_role', authRecord.getString('role') || 'operador')
-          } else {
-            logRec.set('operator_name', 'Sistema (Interno)')
-            logRec.set('operator_role', 'sistema')
+        if (!records.length) break
+        for (const rec of records) {
+          try {
+            app.delete(rec)
+          } catch (err) {
+            console.error(`Falha ao excluir ${alvo.collection} ${rec.id}:`, err)
+            // Um dependente que não pode ser apagado invalida a exclusão da
+            // própria criança (a transação será revertida). Parar aqui evita
+            // apagar e logar dezenas de registros que serão revertidos.
+            falhou = true
+            break
           }
-          logRec.set('record_type', alvo.type)
-          logRec.set('record_identifier', alvo.identifier(rec))
-          logRec.set('details', `${alvo.details(rec)} | Criança vinculada: ${childName}`)
-          app.save(logRec)
-        } catch (err) {
-          console.error('Falha ao gravar log de exclusão em cascata:', err)
+          try {
+            if (logsCol) {
+              const logRec = new Record(logsCol)
+              if (authRecord) {
+                logRec.set('user_id', authRecord.id)
+                logRec.set(
+                  'operator_name',
+                  authRecord.getString('name') || authRecord.getString('email') || 'Operador',
+                )
+                logRec.set('operator_role', authRecord.getString('role') || 'operador')
+              } else {
+                logRec.set('operator_name', 'Sistema (Interno)')
+                logRec.set('operator_role', 'sistema')
+              }
+              logRec.set('record_type', alvo.type)
+              logRec.set('record_identifier', alvo.identifier(rec))
+              logRec.set('details', `${alvo.details(rec)} | Criança vinculada: ${childName}`)
+              app.save(logRec)
+            }
+          } catch (err) {
+            console.error('Falha ao gravar log de exclusão em cascata:', err)
+          }
         }
+        if (records.length < BATCH) break
+        // Offset fixo em 0: cada lote apagado desloca a janela, então sempre
+        // pegamos os próximos 100 que sobraram.
       }
     }
   } catch (err) {
     console.error('Erro na cascata de dependentes da criança:', err)
   }
+  if (falhou) {
+    // Aborta a exclusão da criança (e com ela, da família) com mensagem clara.
+    throw new BadRequestError(
+      'Não foi possível concluir a exclusão da família: um registro vinculado não pôde ser removido. Tente novamente ou procure o suporte.',
+    )
+  }
   e.next()
 }, 'children')
 
-// Famílias: remove as entregas de sacolinha antes da exclusão
+// Famílias: remove entregas de sacolinha antes da exclusão
 onRecordBeforeDelete((e) => {
   try {
     const app = e.app
@@ -107,29 +159,17 @@ onRecordBeforeDelete((e) => {
     const familyId = familyRec.id
     const familyName = familyRec.getString('reference_name') || familyId
 
-    let entregas = []
+    let logsCol = null
     try {
-      entregas = app.findRecordsByFilter(
-        'natal_entregas',
-        `family_id = "${familyId}"`,
-        '-created',
-        5000,
-        0,
-      )
+      logsCol = app.findCollectionByNameOrId('logs_exclusao')
     } catch (err) {
-      console.error(`Falha ao listar natal_entregas de ${familyId}:`, err)
-      entregas = []
+      console.error('Coleção logs_exclusao não encontrada:', err)
+      logsCol = null
     }
 
-    for (const rec of entregas) {
+    const logar = (rec, type, identifier, details) => {
       try {
-        app.delete(rec)
-      } catch (err) {
-        console.error(`Falha ao excluir natal_entregas ${rec.id}:`, err)
-        continue
-      }
-      try {
-        const logsCol = app.findCollectionByNameOrId('logs_exclusao')
+        if (!logsCol) return
         const logRec = new Record(logsCol)
         if (authRecord) {
           logRec.set('user_id', authRecord.id)
@@ -142,15 +182,55 @@ onRecordBeforeDelete((e) => {
           logRec.set('operator_name', 'Sistema (Interno)')
           logRec.set('operator_role', 'sistema')
         }
-        logRec.set('record_type', 'Entrega Sacolinha de Natal')
-        logRec.set('record_identifier', rec.getString('person_name') || rec.id)
-        logRec.set(
-          'details',
-          `Entrega de ${rec.getString('delivered_at')} | Família: ${familyName}`,
-        )
+        logRec.set('record_type', type)
+        logRec.set('record_identifier', identifier)
+        logRec.set('details', details)
         app.save(logRec)
       } catch (err) {
         console.error('Falha ao gravar log de exclusão de entrega de sacolinha:', err)
+      }
+    }
+
+    const alvos = [
+      {
+        collection: 'natal_entregas',
+        filter: `family_id = "${familyId}"`,
+        type: 'Entrega Sacolinha de Natal',
+        identifier: (rec) => rec.getString('person_name') || rec.id,
+        details: (rec) => `Entrega de ${rec.getString('delivered_at')} | Família: ${familyName}`,
+      },
+      {
+        collection: 'natal_entregas_criancas',
+        filter: `family_id = "${familyId}"`,
+        type: 'Entrega Sacolinha de Natal (Criança)',
+        identifier: (rec) => rec.getString('receiver_name') || rec.id,
+        details: (rec) => `Entrega de ${rec.getString('delivered_at')} | Família: ${familyName}`,
+      },
+    ]
+
+    for (const alvo of alvos) {
+      // Varredura em lotes de 100 com offset (padrão do projeto): evita
+      // carregar tudo de uma vez na memória da JSVM.
+      const BATCH = 100
+      for (;;) {
+        let records = []
+        try {
+          records = app.findRecordsByFilter(alvo.collection, alvo.filter, '-created', BATCH, 0)
+        } catch (err) {
+          console.error(`Falha ao listar ${alvo.collection} de ${familyId}:`, err)
+          break
+        }
+        if (!records.length) break
+        for (const rec of records) {
+          try {
+            app.delete(rec)
+          } catch (err) {
+            console.error(`Falha ao excluir ${alvo.collection} ${rec.id}:`, err)
+            continue
+          }
+          logar(rec, alvo.type, alvo.identifier(rec), alvo.details(rec))
+        }
+        if (records.length < BATCH) break
       }
     }
   } catch (err) {

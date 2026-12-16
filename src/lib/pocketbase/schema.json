@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T01:49:37.289Z",
+  "generatedAt": "2026-12-16T02:38:07.532Z",
   "collections": [
     {
       "name": "users",
@@ -603,7 +603,9 @@
         }
       ],
       "indexes": [
-        "CREATE UNIQUE INDEX `idx_attendances_lesson_person` ON `attendances` (lesson_id, person_kind, child_id, guardian_id)"
+        "CREATE UNIQUE INDEX `idx_attendances_lesson_person` ON `attendances` (lesson_id, person_kind, child_id, guardian_id)",
+        "CREATE INDEX `idx_attendances_child` ON `attendances` (child_id)",
+        "CREATE INDEX `idx_attendances_guardian` ON `attendances` (guardian_id)"
       ]
     },
     {
@@ -917,7 +919,7 @@
           "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": ["CREATE INDEX idx_dimdim_child ON dimdim_transactions (child_id)"]
+      "indexes": ["CREATE INDEX `idx_dimdim_child` ON `dimdim_transactions` (child_id)"]
     },
     {
       "name": "ano_letivo",
@@ -1660,7 +1662,8 @@
       ],
       "indexes": [
         "CREATE UNIQUE INDEX idx_natal_entregas_criancas_child ON natal_entregas_criancas (child_id)",
-        "CREATE INDEX idx_natal_entregas_criancas_family ON natal_entregas_criancas (family_id)"
+        "CREATE INDEX idx_natal_entregas_criancas_family ON natal_entregas_criancas (family_id)",
+        "CREATE INDEX `idx_natal_entregas_criancas_child_lookup` ON `natal_entregas_criancas` (child_id)"
       ]
     },
     {
