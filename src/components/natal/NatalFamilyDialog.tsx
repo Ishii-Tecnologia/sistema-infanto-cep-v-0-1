@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Eye, Phone, Trash2, Percent, Sparkles } from 'lucide-react'
+import { Check, Eye, Phone, Trash2, Percent, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -222,10 +222,11 @@ export function NatalFamilyDialog({
     [family],
   )
   const totalActive = activeChildren.length
-  const deliveredActive = useMemo(() => {
-    const ids = deliveredChildIds(entregasCriancas)
-    return activeChildren.filter((c) => ids.has(c.id)).length
-  }, [activeChildren, entregasCriancas])
+  const deliveredIds = useMemo(() => deliveredChildIds(entregasCriancas), [entregasCriancas])
+  const deliveredActive = useMemo(
+    () => activeChildren.filter((c) => deliveredIds.has(c.id)).length,
+    [activeChildren, deliveredIds],
+  )
   const shownDelivered = entregas.length > 0 ? totalActive : deliveredActive
 
   return (
@@ -338,6 +339,11 @@ export function NatalFamilyDialog({
                     ageRef.mm,
                   )
                   const eligible = ageExempt || isChildEligible(pctInfo?.pct, minPct)
+                  // Tick verde "já recebeu": mesmo critério do contador e da árvore —
+                  // marcada na Lista de Entrega por criança, ou família com lançamento
+                  // antigo por família (todas as crianças ativas entregues).
+                  const childDelivered =
+                    (entregas.length > 0 && c.active !== false) || deliveredIds.has(c.id)
                   return (
                     <div
                       key={c.id}
@@ -373,6 +379,16 @@ export function NatalFamilyDialog({
                           </span>
                         )}
                       </button>
+                      {childDelivered && (
+                        <span
+                          role="img"
+                          aria-label={`${c.name} já recebeu a sacolinha`}
+                          title="Sacolinha já entregue"
+                          className="inline-flex shrink-0"
+                        >
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        </span>
+                      )}
                       <p className="text-xs font-medium min-w-0">
                         {c.name}
                         {age ? ` — ${age}` : ''}
