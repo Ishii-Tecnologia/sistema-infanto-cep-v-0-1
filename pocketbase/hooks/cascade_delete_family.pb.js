@@ -3,44 +3,48 @@
 // Exclusão em cascata server-side da FAMÍLIA, com auditoria completa.
 //
 // Motivação: excluir uma família que tem responsáveis, crianças, presenças,
-// lançamentos DimDim, empréstimos ou entregas da sacolinha falhava com o erro
-// cru do PocketBase "Failed to delete record. Make sure that the record is not
-// part of a required relation reference." A cascata do banco cobre as relações
-// (migração 0026), mas cada exclusão em cascata não passa pelas regras de API
-// nem grava log — e o padrão do sistema é registrar TODA exclusão em
-// logs_exclusao (ver audit_deletion.pb.js). Este hook garante os dois pontos:
+// lançamentos DimDim, empréstimos devolvidos ou entregas da sacolinha falhava
+// com o erro cru do PocketBase "Failed to delete record. Make sure that the
+// record is not part of a required relation reference." Este hook remove (e
+// loga em logs_exclusao) TODOS os dependentes antes de permitir o DELETE da
+// família, tudo dentro da MESMA transação do DELETE.
 //
-// 1. Antes de qualquer criança ser excluída (direta ou em cascata via família),
-//    os registros dependentes dela são removidos com log individual:
-//    attendances, dimdim_transactions e natal_entregas_criancas.
-// 2. Antes de qualquer família ser excluída, as entregas de sacolinha
-//    (natal_entregas e natal_entregas_criancas) dela são removidas com log
-//    individual.
-// 3. A própria família e seus filhos diretos (guardians, children) seguem
-//    gerando log pelo hook padrão de auditoria (audit_deletion.pb.js).
+// REGISTRO DO EVENTO (correção v0.0.315): o arquivo anterior usava
+// onRecordBeforeDelete, que NÃO EXISTE na JSVM do PocketBase v0.23+ — o erro
+// no carregamento do arquivo fazia o hook nunca ser registrado (silencioso em
+// produção: o DELETE falhava com o erro cru de relação obrigatória e o stream
+// de hooks ficava vazio). O hook correto é onRecordDelete, disparado ANTES
+// das checagens internas de deleção (incluindo a checagem de relação
+// obrigatória), dentro da mesma transação — o mesmo padrão de
+// audit_deletion.pb.js e school_year_rules.pb.js deste projeto.
+//
+// Ordem da cascata (família):
+//   1. natal_entregas + natal_entregas_criancas (sacolinha de Natal, por família)
+//   2. bloqueio se houver empréstimo ATIVO/atrasado em book_loans (marker
+//      EMPRESTIMO_ATIVO:; devolvidos são apagados e logados)
+//   3. children (cada exclusão dispara o hook de criança abaixo, que limpa
+//      attendances/dimdim/natal_entregas_criancas restantes e loga)
+//   4. guardians (antes de cada um, presenças por guardian_id com log)
+//   5. a própria família segue para o DELETE — a auditoria da família em si
+//      vem do hook padrão de audit_deletion.pb.js
 //
 // Registros de OUTRAS famílias nunca são afetados: os filtros usam sempre o
 // family_id/child_id do registro que está sendo excluído.
 //
-// NOTA: a JSVM executa cada callback em um pool separado — TODA a lógica fica
-// inline dentro dos callbacks (sem funções/constantes de nível superior).
-//
-// DESEMPENHO (v0.0.309):
-//  - findCollectionByNameOrId('logs_exclusao') saiu do laço: é buscada UMA vez
-//    por callback (consultas repetidas dentro do laço custavam uma varredura
-//    extra por registro apagado);
-//  - varredura em lotes de 100 com offset em vez de carregar tudo de uma vez
-//    (padrão aceito pela verificação de segurança deste projeto; o JSVM não
-//    aceita countRecords com filtro nem SQL direto);
-//  - natal_entregas_criancas entrou no hook da família — era apagada só pelo
-//    hook da criança (com delete por criança) ou não era apagada/logada;
-//  - o hook da criança SAI do laço no primeiro sinal de falha real: um erro
-//    em um dependente aborta a exclusão da criança (regra de negócio), então
-//    continuar apagando/logando os outros é trabalho perdido — e o usuário
-//    esperava o dobro do tempo para ver o toast de erro.
+// NOTAS DE AMBIENTE (safety check deste projeto):
+//  - sem $app.db()/newQuery/findAllRecords/countRecords com filtro: a
+//    varredura usa findRecordsByFilter em lotes de 100 com offset fixo 0
+//    (cada lote apagado desloca a janela);
+//  - sem {} indexado por variável; sem consulta a users/_superusers;
+//  - a JSVM executa cada callback em um pool separado — TODA a lógica fica
+//    inline dentro dos callbacks (sem funções/constantes de nível superior
+//    compartilhadas entre callbacks).
 
-// Crianças: limpa dependentes antes da exclusão
-onRecordBeforeDelete((e) => {
+// ---------------------------------------------------------------------------
+// Crianças: limpa dependentes antes da exclusão (dispara em todo DELETE de
+// criança, direto ou em cascata a partir da família)
+// ---------------------------------------------------------------------------
+onRecordDelete((e) => {
   let falhou = false
   try {
     const app = e.app
@@ -57,8 +61,10 @@ onRecordBeforeDelete((e) => {
       logsCol = null
     }
 
-    // NOTA: book_loans NÃO é mais excluído na remoção da criança/família
-    // (registro permanente do histórico de empréstimos, com snapshot dos dados).
+    // NOTA: book_loans NÃO é excluído na remoção da criança (registro
+    // permanente do histórico de empréstimos, com snapshot dos dados). O
+    // bloqueio de empréstimo ativo é feito no hook da FAMÍLIA, e apenas
+    // devolvidos são apagados lá.
     const alvos = [
       {
         collection: 'attendances',
@@ -86,8 +92,9 @@ onRecordBeforeDelete((e) => {
     ]
 
     for (const alvo of alvos) {
-      // Varredura em lotes de 100 com offset (padrão do projeto): evita
-      // carregar milhares de presenças de uma vez na memória da JSVM.
+      // Varredura em lotes de 100 com offset 0 (padrão do projeto): cada lote
+      // apagado desloca a janela, então sempre pegamos os próximos 100 que
+      // sobraram, sem carregar tudo de uma vez na memória da JSVM.
       const BATCH = 100
       for (;;) {
         if (falhou) break
@@ -134,8 +141,6 @@ onRecordBeforeDelete((e) => {
           }
         }
         if (records.length < BATCH) break
-        // Offset fixo em 0: cada lote apagado desloca a janela, então sempre
-        // pegamos os próximos 100 que sobraram.
       }
     }
   } catch (err) {
@@ -150,15 +155,20 @@ onRecordBeforeDelete((e) => {
   e.next()
 }, 'children')
 
-// Famílias: remove entregas de sacolinha antes da exclusão
-onRecordBeforeDelete((e) => {
+// ---------------------------------------------------------------------------
+// Famílias: remove TODOS os dependentes antes da exclusão
+// ---------------------------------------------------------------------------
+onRecordDelete((e) => {
   let erroCascata = ''
+  let familyId = ''
   try {
     const app = e.app
     const familyRec = e.record
     const authRecord = e.auth
-    const familyId = familyRec.id
+    familyId = familyRec.id
     const familyName = familyRec.getString('reference_name') || familyId
+
+    console.log(`[cascade_delete_family] Iniciando cascata da família ${familyId} (${familyName})`)
 
     let logsCol = null
     try {
@@ -188,10 +198,11 @@ onRecordBeforeDelete((e) => {
         logRec.set('details', details)
         app.save(logRec)
       } catch (err) {
-        console.error('Falha ao gravar log de exclusão de entrega de sacolinha:', err)
+        console.error('Falha ao gravar log de exclusão em cascata da família:', err)
       }
     }
 
+    // 1. Entregas de sacolinha da família (por família)
     const alvos = [
       {
         collection: 'natal_entregas',
@@ -210,8 +221,7 @@ onRecordBeforeDelete((e) => {
     ]
 
     for (const alvo of alvos) {
-      // Varredura em lotes de 100 com offset (padrão do projeto): evita
-      // carregar tudo de uma vez na memória da JSVM.
+      // Varredura em lotes de 100 com offset 0 (padrão do projeto).
       const BATCH = 100
       for (;;) {
         let records = []
@@ -225,19 +235,22 @@ onRecordBeforeDelete((e) => {
         for (const rec of records) {
           try {
             app.delete(rec)
+            logar(rec, alvo.type, alvo.identifier(rec), alvo.details(rec))
           } catch (err) {
             console.error(`Falha ao excluir ${alvo.collection} ${rec.id}:`, err)
-            continue
+            erroCascata = `Não foi possível excluir um lançamento de entrega de sacolinha (${alvo.collection}).`
+            break
           }
-          logar(rec, alvo.type, alvo.identifier(rec), alvo.details(rec))
         }
+        if (erroCascata) break
         if (records.length < BATCH) break
       }
+      if (erroCascata) break
     }
-    // Empréstimos da biblioteca das crianças da família (regra da v0.0.247):
-    // empréstimo ATIVO/atrasado BLOQUEIA a exclusão (nada é apagado); apenas
-    // devolvidos são apagados em cascata (histórico permanente, mas a criança
-    // deixa de existir — o snapshot segue no log de auditoria).
+
+    // 2. Empréstimos da biblioteca das crianças da família (regra v0.0.247):
+    //    empréstimo ATIVO/atrasado BLOQUEIA a exclusão (nada é apagado);
+    //    apenas devolvidos são apagados e logados.
     const BATCH_FAMILIA = 100
     if (!erroCascata) {
       let filhosEmprestimos = []
@@ -299,9 +312,9 @@ onRecordBeforeDelete((e) => {
       }
     }
 
-    // Crianças e responsáveis da família. Apaga as CRIANÇAS primeiro: cada
-    // app.delete dispara o hook de children (presenças, DimDim e entregas por
-    // criança) e o log de auditoria de audit_deletion.pb.js.
+    // 3. Crianças da família. Apaga as CRIANÇAS primeiro: cada app.delete
+    //    dispara o hook de children acima (presenças, DimDim e entregas por
+    //    criança) e a auditoria de audit_deletion.pb.js.
     if (!erroCascata) {
       for (;;) {
         let filhos = []
@@ -334,10 +347,10 @@ onRecordBeforeDelete((e) => {
       }
     }
 
-    // Depois os responsáveis: para cada um, apaga antes as presenças ligadas
-    // a ele (guardian_id) com log individual, para não deixar órfãs com
-    // person_kind 'guardian'. A auditoria do próprio responsável vem do hook
-    // de guardians em audit_deletion.pb.js.
+    // 4. Responsáveis da família. Para cada um, apaga antes as presenças
+    //    ligadas a ele (guardian_id) com log individual, para não deixar
+    //    órfãs com person_kind 'guardian'. A auditoria do próprio responsável
+    //    vem do hook de guardians em audit_deletion.pb.js.
     if (!erroCascata) {
       for (;;) {
         let responsaveis = []
@@ -378,18 +391,18 @@ onRecordBeforeDelete((e) => {
             for (const presenca of presencas) {
               try {
                 app.delete(presenca)
+                logar(
+                  presenca,
+                  'Presença',
+                  `Presença #${presenca.id}`,
+                  `Status: ${presenca.getString('status')} | Sala: ${presenca.getString('classroom')} | Responsável vinculado: ${guardianName} | Família: ${familyName}`,
+                )
               } catch (err) {
                 console.error(`Falha ao excluir attendance ${presenca.id}:`, err)
                 erroCascata = 'Não foi possível excluir uma presença de responsável da família.'
                 falhou = true
                 break
               }
-              logar(
-                presenca,
-                'Presença',
-                `Presença #${presenca.id}`,
-                `Status: ${presenca.getString('status')} | Sala: ${presenca.getString('classroom')} | Responsável vinculado: ${guardianName} | Família: ${familyName}`,
-              )
             }
             if (falhou || presencas.length < BATCH_FAMILIA) break
           }
@@ -407,7 +420,7 @@ onRecordBeforeDelete((e) => {
       }
     }
   } catch (err) {
-    console.error('Erro na cascata de entregas da sacolinha:', err)
+    console.error('Erro na cascata da família:', err)
     // Erro inesperado: não seguir para o DELETE da família (que falharia com
     // o erro cru de relação obrigatória).
     if (!erroCascata) erroCascata = 'Erro inesperado ao remover os dados vinculados.'
@@ -422,5 +435,6 @@ onRecordBeforeDelete((e) => {
     console.error(`[cascade_delete_family] Exclusão de família ${familyId} abortada: ${msg}`)
     throw new BadRequestError(msg)
   }
+  console.log(`[cascade_delete_family] Cascata da família ${familyId} concluída com sucesso`)
   e.next()
 }, 'families')
