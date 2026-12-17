@@ -152,6 +152,7 @@ onRecordBeforeDelete((e) => {
 
 // Famílias: remove entregas de sacolinha antes da exclusão
 onRecordBeforeDelete((e) => {
+  let erroCascata = ''
   try {
     const app = e.app
     const familyRec = e.record
@@ -233,8 +234,125 @@ onRecordBeforeDelete((e) => {
         if (records.length < BATCH) break
       }
     }
+    // Crianças e responsáveis da família. Apaga as CRIANÇAS primeiro: cada
+    // app.delete dispara o hook de children (presenças, DimDim e entregas por
+    // criança) e o log de auditoria de audit_deletion.pb.js.
+    const BATCH_FAMILIA = 100
+    if (!erroCascata) {
+      for (;;) {
+        let filhos = []
+        try {
+          filhos = app.findRecordsByFilter(
+            'children',
+            `family_id = "${familyId}"`,
+            '-created',
+            BATCH_FAMILIA,
+            0,
+          )
+        } catch (err) {
+          console.error(`Falha ao listar children de ${familyId}:`, err)
+          erroCascata = 'Não foi possível listar as crianças da família.'
+          break
+        }
+        if (!filhos.length) break
+        let falhou = false
+        for (const filho of filhos) {
+          try {
+            app.delete(filho)
+          } catch (err) {
+            console.error(`Falha ao excluir child ${filho.id}:`, err)
+            erroCascata = 'Não foi possível excluir uma criança vinculada à família.'
+            falhou = true
+            break
+          }
+        }
+        if (falhou) break
+      }
+    }
+
+    // Depois os responsáveis: para cada um, apaga antes as presenças ligadas
+    // a ele (guardian_id) com log individual, para não deixar órfãs com
+    // person_kind 'guardian'. A auditoria do próprio responsável vem do hook
+    // de guardians em audit_deletion.pb.js.
+    if (!erroCascata) {
+      for (;;) {
+        let responsaveis = []
+        try {
+          responsaveis = app.findRecordsByFilter(
+            'guardians',
+            `family_id = "${familyId}"`,
+            '-created',
+            BATCH_FAMILIA,
+            0,
+          )
+        } catch (err) {
+          console.error(`Falha ao listar guardians de ${familyId}:`, err)
+          erroCascata = 'Não foi possível listar os responsáveis da família.'
+          break
+        }
+        if (!responsaveis.length) break
+        let falhou = false
+        for (const guardian of responsaveis) {
+          const guardianName = guardian.getString('name') || guardian.id
+          for (;;) {
+            let presencas = []
+            try {
+              presencas = app.findRecordsByFilter(
+                'attendances',
+                `guardian_id = "${guardian.id}"`,
+                '-created',
+                BATCH_FAMILIA,
+                0,
+              )
+            } catch (err) {
+              console.error(`Falha ao listar attendances de guardian ${guardian.id}:`, err)
+              erroCascata = 'Não foi possível listar as presenças de um responsável da família.'
+              falhou = true
+              break
+            }
+            if (!presencas.length) break
+            for (const presenca of presencas) {
+              try {
+                app.delete(presenca)
+              } catch (err) {
+                console.error(`Falha ao excluir attendance ${presenca.id}:`, err)
+                erroCascata = 'Não foi possível excluir uma presença de responsável da família.'
+                falhou = true
+                break
+              }
+              logar(
+                presenca,
+                'Presença',
+                `Presença #${presenca.id}`,
+                `Status: ${presenca.getString('status')} | Sala: ${presenca.getString('classroom')} | Responsável vinculado: ${guardianName} | Família: ${familyName}`,
+              )
+            }
+            if (falhou || presencas.length < BATCH_FAMILIA) break
+          }
+          if (falhou) break
+          try {
+            app.delete(guardian)
+          } catch (err) {
+            console.error(`Falha ao excluir guardian ${guardian.id}:`, err)
+            erroCascata = 'Não foi possível excluir um responsável vinculado à família.'
+            falhou = true
+            break
+          }
+        }
+        if (falhou) break
+      }
+    }
   } catch (err) {
     console.error('Erro na cascata de entregas da sacolinha:', err)
+    // Erro inesperado: não seguir para o DELETE da família (que falharia com
+    // o erro cru de relação obrigatória).
+    if (!erroCascata) erroCascata = 'Erro inesperado ao remover os dados vinculados.'
+  }
+  if (erroCascata) {
+    // Aborta a exclusão da família com mensagem clara (a transação é revertida).
+    throw new BadRequestError(
+      `Não foi possível concluir a exclusão da família: ${erroCascata} Nenhum dado foi removido. Tente novamente ou procure o suporte.`,
+    )
   }
   e.next()
 }, 'families')
