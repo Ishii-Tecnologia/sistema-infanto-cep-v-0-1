@@ -234,10 +234,74 @@ onRecordBeforeDelete((e) => {
         if (records.length < BATCH) break
       }
     }
+    // Empréstimos da biblioteca das crianças da família (regra da v0.0.247):
+    // empréstimo ATIVO/atrasado BLOQUEIA a exclusão (nada é apagado); apenas
+    // devolvidos são apagados em cascata (histórico permanente, mas a criança
+    // deixa de existir — o snapshot segue no log de auditoria).
+    const BATCH_FAMILIA = 100
+    if (!erroCascata) {
+      let filhosEmprestimos = []
+      try {
+        filhosEmprestimos = app.findRecordsByFilter(
+          'children',
+          `family_id = "${familyId}"`,
+          '-created',
+          BATCH_FAMILIA,
+          0,
+        )
+      } catch (err) {
+        console.error(`Falha ao listar children (empréstimos) de ${familyId}:`, err)
+        erroCascata = 'Não foi possível verificar os empréstimos da biblioteca da família.'
+        filhosEmprestimos = []
+      }
+      for (const filho of filhosEmprestimos) {
+        for (;;) {
+          let emprestimos = []
+          try {
+            emprestimos = app.findRecordsByFilter(
+              'book_loans',
+              `child_id = "${filho.id}"`,
+              '-created',
+              BATCH_FAMILIA,
+              0,
+            )
+          } catch (err) {
+            console.error(`Falha ao listar book_loans de ${filho.id}:`, err)
+            break
+          }
+          if (!emprestimos.length) break
+          for (const emprestimo of emprestimos) {
+            const status = emprestimo.getString('status')
+            if (status === 'active' || status === 'overdue') {
+              const titulo = emprestimo.getString('book_title') || 'um livro'
+              erroCascata = `EMPRESTIMO_ATIVO: Não foi possível excluir a família: a criança ${filho.getString('name') || filho.id} está com o empréstimo do livro "${titulo}" em aberto. Registre a devolução na Biblioteca antes de excluir a família.`
+              break
+            }
+            try {
+              app.delete(emprestimo)
+              logar(
+                emprestimo,
+                'Empréstimo',
+                `Empréstimo #${emprestimo.id}`,
+                `Status: ${status} | Obra: ${emprestimo.getString('book_title') || 'N/A'} | Criança vinculada: ${filho.getString('name') || filho.id} | Família: ${familyName}`,
+              )
+            } catch (err) {
+              console.error(`Falha ao excluir book_loans ${emprestimo.id}:`, err)
+              erroCascata =
+                'Não foi possível excluir um empréstimo devolvido da biblioteca da família.'
+              break
+            }
+          }
+          if (erroCascata) break
+          if (emprestimos.length < BATCH_FAMILIA) break
+        }
+        if (erroCascata) break
+      }
+    }
+
     // Crianças e responsáveis da família. Apaga as CRIANÇAS primeiro: cada
     // app.delete dispara o hook de children (presenças, DimDim e entregas por
     // criança) e o log de auditoria de audit_deletion.pb.js.
-    const BATCH_FAMILIA = 100
     if (!erroCascata) {
       for (;;) {
         let filhos = []
@@ -350,9 +414,13 @@ onRecordBeforeDelete((e) => {
   }
   if (erroCascata) {
     // Aborta a exclusão da família com mensagem clara (a transação é revertida).
-    throw new BadRequestError(
-      `Não foi possível concluir a exclusão da família: ${erroCascata} Nenhum dado foi removido. Tente novamente ou procure o suporte.`,
-    )
+    // O marker EMPRESTIMO_ATIVO: identifica o caso de biblioteca — o cliente
+    // usa essa mensagem direto (ela já vem pronta e amigável).
+    const msg = erroCascata.startsWith('EMPRESTIMO_ATIVO:')
+      ? erroCascata.slice('EMPRESTIMO_ATIVO:'.length).trim()
+      : `Não foi possível concluir a exclusão da família: ${erroCascata} Nenhum dado foi removido. Tente novamente ou procure o suporte.`
+    console.error(`[cascade_delete_family] Exclusão de família ${familyId} abortada: ${msg}`)
+    throw new BadRequestError(msg)
   }
   e.next()
 }, 'families')

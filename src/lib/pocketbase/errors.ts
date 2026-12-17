@@ -47,12 +47,21 @@ export function getFriendlyRequestDecisionErrorMessage(error: unknown): string {
   return msg || 'Não foi possível concluir a operação. Tente novamente.'
 }
 
+/** true quando o erro é a falha crua de relação obrigatória do PocketBase. */
+export function isRequiredRelationDeleteError(error: unknown): boolean {
+  if (!(error instanceof ClientResponseError) || error.status !== 400) return false
+  return getErrorMessage(error).toLowerCase().includes('not part of a required relation reference')
+}
+
 /** Mensagem amigável para falhas de exclusão (com tratamento de 401/sessão expirada). */
 export function getFriendlyDeleteErrorMessage(error: unknown): string {
   if (isAuthExpiredError(error)) {
     return 'Sua sessão expirou. Faça login novamente para concluir a exclusão.'
   }
   const msg = getErrorMessage(error)
+  if (isRequiredRelationDeleteError(error)) {
+    return 'Não foi possível concluir a exclusão: ainda existem registros vinculados a esta família no Sistema Infanto-CEP. Atualize a página e tente novamente; se o problema persistir, procure o suporte.'
+  }
   return msg || 'Não foi possível concluir a exclusão. Tente novamente.'
 }
 
