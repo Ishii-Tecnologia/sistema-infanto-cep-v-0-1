@@ -172,47 +172,53 @@ function FestaNatalPageInner() {
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2 self-start shrink-0">
-          {/* Lista de entrega POR CRIANÇA (v0.0.287): abre o modal com todas as
-              crianças agrupadas em Pré + salas, em ordem alfabética. */}
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setDeliveryListOpen(true)}
-            className="bg-rose-600 hover:bg-rose-700 text-white"
-          >
-            <ListChecks className="h-4 w-4 mr-1.5" aria-hidden="true" />
-            Lista de Entrega
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={refresh}
-            disabled={refreshing}
-            title="Recarregar os percentuais de presença e as marcações da lista de entrega"
-          >
-            <RefreshCw
-              className={`h-4 w-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`}
-              aria-hidden="true"
+        {/* Botões e busca empilhados na MESMA coluna à direita: a caixa de busca
+            fica abaixo dos botões e a coluna usa stretch, de modo que a borda
+            esquerda da busca fique exatamente alinhada com a borda esquerda do
+            botão "Lista de Entrega" (pedido do usuário). */}
+        <div className="flex flex-col gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            {/* Lista de entrega POR CRIANÇA (v0.0.287): abre o modal com todas as
+                crianças agrupadas em Pré + salas, em ordem alfabética. */}
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setDeliveryListOpen(true)}
+              className="bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              <ListChecks className="h-4 w-4 mr-1.5" aria-hidden="true" />
+              Lista de Entrega
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={refresh}
+              disabled={refreshing}
+              title="Recarregar os percentuais de presença e as marcações da lista de entrega"
+            >
+              <RefreshCw
+                className={`h-4 w-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {refreshing ? 'Atualizando...' : 'Atualizar'}
+            </Button>
+          </div>
+          {/* Mesmo padrão de voz dos campos de Famílias: VoiceTextInput
+              (useVoiceInput + VoiceMicButton, dedup v0.0.113). O modo 'replace'
+              troca o texto da busca pelo enunciado ditado. */}
+          <div className="relative w-full sm:w-80">
+            <Search className="absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+            <VoiceTextInput
+              placeholder="Buscar por nome da família, responsável ou aluno..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              voiceMode="replace"
+              className="pl-9"
+              aria-label="Buscar por nome da família, responsável ou aluno"
+              autoFocus
             />
-            {refreshing ? 'Atualizando...' : 'Atualizar'}
-          </Button>
-        </div>
-        {/* Mesmo padrão de voz dos campos de Famílias: VoiceTextInput
-            (useVoiceInput + VoiceMicButton, dedup v0.0.113). O modo 'replace'
-            troca o texto da busca pelo enunciado ditado. */}
-        <div className="relative w-full sm:w-80">
-          <Search className="absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-          <VoiceTextInput
-            placeholder="Buscar por nome da família, responsável ou aluno..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            voiceMode="replace"
-            className="pl-9"
-            aria-label="Buscar por nome da família, responsável ou aluno"
-            autoFocus
-          />
+          </div>
         </div>
       </div>
 
