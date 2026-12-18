@@ -540,9 +540,27 @@ export default function YearHolidaysPanel({
       throw new Error('Ano letivo não encontrado para sincronizar o calendário.')
     }
 
+    // Janelas ativas gravadas em janela_feriado também bloqueiam seus sábados,
+    // mesmo que não estejam na lista local de recessos (ex.: 03/07/2027 coberto
+    // pela janela "Férias de Julho / Recesso Escolar"): sem isso o sábado
+    // permanecia "letivo" com aula vinculada após a sincronização.
+    const janelasAtivas = await schoolYearService
+      .getJanelas(anoRec.id)
+      .catch(() => [] as JanelaFeriado[])
+    const janelaRecesses: RecessSaturday[] = janelasAtivas
+      .map((j) => ({
+        date: j.data_inicio ? j.data_inicio.split('T')[0] : '',
+        name: j.nome || 'Feriado / Recesso',
+      }))
+      .filter((r) => r.date)
+    const recessesForSync = [
+      ...recesses,
+      ...janelaRecesses.filter((j) => !recesses.some((r) => toIsoDay(r.date) === j.date)),
+    ]
+
     // Sincroniza o calendário de aulas (lessons) — aplica a rotação de datas
     // e (re)cria aulas faltantes respeitando o índice único idx_lessons_date
-    const res = await syncOrRegenerateCalendar(normalizedConfig, recesses)
+    const res = await syncOrRegenerateCalendar(normalizedConfig, recessesForSync)
 
     // Sincroniza também a coleção sabado_letivo com todas as datas (letivas e não letivas)
     const updatedLessons = await pb.collection('lessons').getFullList<Lesson>({
@@ -551,6 +569,26 @@ export default function YearHolidaysPanel({
     })
 
     const existingSabados = await schoolYearService.getSabados(anoRec.id)
+
+    // 0. Limpa links obsoletos: sabado_letivo apontando para uma aula cuja data
+    // difere da data do próprio sábado (resíduo de rotações anteriores — ex.:
+    // 26/06 → aula de 19/06, 03/07 → aula de 26/06). O Calendário casa por
+    // lesson_id antes de data, então o link velho exibia a aula no sábado errado.
+    for (const sab of existingSabados) {
+      const lid = sab.lesson_id
+      if (!lid) continue
+      const sabDate = sab.data ? sab.data.split('T')[0] : ''
+      const lesson = updatedLessons.find((l) => l.id === lid)
+      if (lesson && sabDate && lesson.date && lesson.date.split('T')[0] !== sabDate) {
+        try {
+          await schoolYearService.updateSabado(sab.id, { lesson_id: '' })
+          sab.lesson_id = ''
+        } catch (err) {
+          console.warn('Limpeza de lesson_id obsoleto ignorada:', err)
+        }
+      }
+    }
+
     const sabadosByLessonId = new Map<string, SabadoLetivo>()
     const sabadosByDate = new Map<string, SabadoLetivo>()
     for (const sab of existingSabados) {
@@ -564,13 +602,16 @@ export default function YearHolidaysPanel({
     // 1. Processa todas as aulas letivas
     for (const l of updatedLessons) {
       const lDate = l.date ? l.date.split('T')[0] : ''
+      // Casa primeiro pela DATA (linha do sábado correspondente) e só depois
+      // pelo lesson_id — evita "mover" linhas por links obsoletos.
       const matchedSab =
-        sabadosByLessonId.get(l.id) || (lDate ? sabadosByDate.get(lDate) : undefined)
+        (lDate ? sabadosByDate.get(lDate) : undefined) || sabadosByLessonId.get(l.id)
       if (matchedSab) {
         const currentSabDate = matchedSab.data ? matchedSab.data.split('T')[0] : ''
         const patchPayload: Partial<SabadoLetivo> = {}
         if (currentSabDate !== lDate) {
           patchPayload.data = `${lDate} 00:00:00.000Z`
+          sabadosByDate.delete(currentSabDate)
         }
         if (matchedSab.lesson_id !== l.id) {
           patchPayload.lesson_id = l.id
@@ -584,6 +625,7 @@ export default function YearHolidaysPanel({
         if (Object.keys(patchPayload).length > 0) {
           try {
             await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+            sabadosByDate.set(lDate, matchedSab)
           } catch (sabErr) {
             console.warn('Atualização de sabado_letivo ignorada:', sabErr)
           }
@@ -624,7 +666,13 @@ export default function YearHolidaysPanel({
           if (matchedSab.tipo !== entry.tipo) {
             patchPayload.tipo = entry.tipo
           }
-          if (!matchedSab.descricao || matchedSab.descricao.startsWith('Aula #')) {
+          // Ao converter letivo → feriado/recesso a descrição passa a ser o
+          // nome da janela (não pode permanecer o tema antigo da aula).
+          if (
+            matchedSab.tipo !== entry.tipo ||
+            !matchedSab.descricao ||
+            matchedSab.descricao.startsWith('Aula #')
+          ) {
             patchPayload.descricao = desc
           }
           if (matchedSab.lesson_id) {
