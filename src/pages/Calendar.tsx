@@ -43,6 +43,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import YearHolidaysPanel from '@/components/YearHolidaysPanel'
+import { FestaNatalSaturdayCard } from '@/components/calendar/FestaNatalSaturdayCard'
 
 export default function CalendarPage() {
   const { toast } = useToast()
@@ -759,6 +760,11 @@ export default function CalendarPage() {
                         </div>
                       )
                     })}
+
+                {/* Cartão INFORMATIVO ao final da lista: data da Festa de Natal
+                      (configurável em Configurações > Parâmetros) — não é aula,
+                      não entra em presença, não afeta a geração do calendário. */}
+                {sabadosLetivos.length > 0 && <FestaNatalSaturdayCard />}
               </CardContent>
             </Card>
           </div>

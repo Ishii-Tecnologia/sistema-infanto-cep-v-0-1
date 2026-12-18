@@ -28,6 +28,7 @@ import { KeyRound, UserPlus, BookOpen, Coins, Trash2, AlertTriangle, Sliders } f
 import { useToast } from '@/hooks/use-toast'
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { FestaNatalAccessSettings } from '@/components/natal/FestaNatalAccessSettings'
+import { FestaNatalDateSettings } from '@/components/natal/FestaNatalDateSettings'
 import BookLoanPurgeSection from '@/components/settings/BookLoanPurgeSection'
 
 import { useAcademic } from '@/contexts/AcademicContext'
@@ -667,6 +668,11 @@ export default function SettingsPage() {
             {/* Acesso à Festa de Natal (lançamento das sacolinhas) */}
             <div className="md:col-span-2">
               <FestaNatalAccessSettings />
+            </div>
+
+            {/* Data da Festa de Natal (aparece ao final da lista de sábados do Calendário) */}
+            <div className="md:col-span-2">
+              <FestaNatalDateSettings />
             </div>
 
             {/* Parâmetros da Biblioteca */}

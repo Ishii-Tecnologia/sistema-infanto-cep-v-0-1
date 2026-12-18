@@ -136,9 +136,18 @@ export interface SaturdayEntry {
 }
 
 /**
+ * Dezembro fica FORA das datas letivas: nenhum sábado de dezembro é gerado
+ * como letivo (decisão do usuário). A Festa de Natal (configurável em
+ * Configurações > Parâmetros, hook useFestaNatalDate) aparece ao final da
+ * lista de sábados do Calendário apenas como cartão informativo.
+ */
+export const DECEMBER_MONTH = 12
+
+/**
  * Percorre TODOS os sábados entre startDate e endDate (inclusive).
  * Se endDateStr for fornecido, percorre até a data de encerramento configurada.
  * Se endDateStr não for fornecido, gera até atingir `fallbackCount` sábados letivos (padrão 30).
+ * Sábados de DEZEMBRO são sempre ignorados (fora das datas letivas).
  */
 export function generateAllSaturdaysBetween(
   startDateStr: string,
@@ -198,6 +207,13 @@ export function generateAllSaturdaysBetween(
     const m = String(current.getUTCMonth() + 1).padStart(2, '0')
     const d = String(current.getUTCDate()).padStart(2, '0')
     const dateStr = `${y}-${m}-${d}`
+
+    // Dezembro fora do calendário letivo: pula o sábado sem gerar entrada
+    // (nem letiva, nem de recesso — a Festa de Natal é exibida à parte).
+    if (current.getUTCMonth() + 1 === DECEMBER_MONTH) {
+      current.setUTCDate(current.getUTCDate() + 7)
+      continue
+    }
 
     const rec = recessMap.get(dateStr)
     if (rec) {
