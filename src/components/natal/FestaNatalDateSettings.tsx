@@ -13,6 +13,7 @@ import {
   fetchFestaNatalDate,
   getFirstSundayOfDecember,
   normalizeFestaNatalDate,
+  notifyFestaNatalDateChanged,
 } from '@/hooks/useFestaNatalDate'
 import { schoolYearService } from '@/services/schoolYear'
 
@@ -76,6 +77,8 @@ export function FestaNatalDateSettings() {
         'Data da Festa de Natal do ano letivo ativo (aparece ao final da lista de sábados do Calendário)',
       )
       setIsDefault(false)
+      // Revalida o cartão da Festa de Natal no Calendário (se montado).
+      notifyFestaNatalDateChanged()
       toast({
         title: 'Sistema Infanto-CEP',
         description: `Data da Festa de Natal salva: ${formatDate(normalized)}.`,
@@ -98,6 +101,8 @@ export function FestaNatalDateSettings() {
       await settingsService.updateSetting(FESTA_NATAL_DATE_KEY, '', '')
       const fallbackYear = activeYear || new Date().getFullYear()
       setDateInput(getFirstSundayOfDecember(fallbackYear))
+      // Revalida o cartão da Festa de Natal no Calendário (se montado).
+      notifyFestaNatalDateChanged()
       setIsDefault(true)
       toast({
         title: 'Sistema Infanto-CEP',
@@ -151,7 +156,13 @@ export function FestaNatalDateSettings() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button type="button" size="sm" onClick={handleSave} disabled={saving || loading}>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleSave}
+            disabled={saving || loading}
+            className="bg-orange-200 text-orange-900 hover:bg-orange-300 border border-orange-300"
+          >
             {saving ? 'Salvando...' : 'Salvar data'}
           </Button>
           {!isDefault && (

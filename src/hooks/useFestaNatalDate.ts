@@ -63,8 +63,29 @@ export async function fetchFestaNatalDate(): Promise<{ date: string; isDefault: 
 }
 
 /**
+ * Assinantes notificados quando a data da Festa de Natal é salva/removida em
+ * Configurações — permite que o cartão do Calendário se revalide sem
+ * recarregar a página.
+ */
+type FestaNatalDateListener = () => void
+const festaNatalDateListeners = new Set<FestaNatalDateListener>()
+
+/** Notifica os consumidores do hook para revalidarem a data gravada. */
+export function notifyFestaNatalDateChanged() {
+  for (const listener of festaNatalDateListeners) {
+    try {
+      listener()
+    } catch (_) {
+      /* um assinante com falha não impede os demais */
+    }
+  }
+}
+
+/**
  * Hook de leitura da data da Festa de Natal (usado no Calendário). Segue o
- * padrão do hook useFestaNatalAccess para system_settings.
+ * padrão do hook useFestaNatalAccess para system_settings. Revalida
+ * automaticamente quando notifyFestaNatalDateChanged é disparado (ex.: data
+ * salva em Configurações).
  */
 export function useFestaNatalDate() {
   const [date, setDate] = useState('')
@@ -73,21 +94,26 @@ export function useFestaNatalDate() {
 
   useEffect(() => {
     let active = true
-    fetchFestaNatalDate()
-      .then((res) => {
-        if (active) {
-          setDate(res.date)
-          setIsDefault(res.isDefault)
-        }
-      })
-      .catch(() => {
-        if (active) setLoading(false)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
+    const load = () => {
+      fetchFestaNatalDate()
+        .then((res) => {
+          if (active) {
+            setDate(res.date)
+            setIsDefault(res.isDefault)
+          }
+        })
+        .catch(() => {
+          /* mantém valores anteriores */
+        })
+        .finally(() => {
+          if (active) setLoading(false)
+        })
+    }
+    load()
+    festaNatalDateListeners.add(load)
     return () => {
       active = false
+      festaNatalDateListeners.delete(load)
     }
   }, [])
 
