@@ -44,6 +44,43 @@ import { isAuthExpiredError, getFriendlySyncErrorMessage } from '@/lib/pocketbas
 import { groupJanelas, nextDay, toIsoDay, JanelaGroup } from '@/services/janelaGrouping'
 
 /**
+ * Deriva o tipo de sabado_letivo a partir do nome da janela de feriado
+ * (mesmas palavras-chave usadas em calendarGenerator.generateAllSaturdaysBetween).
+ */
+function tipoFromJanelaNome(nome: string): 'feriado' | 'recesso' | 'evento' {
+  const nameLower = (nome || '').toLowerCase()
+  if (
+    nameLower.includes('bingo') ||
+    nameLower.includes('festa') ||
+    nameLower.includes('evento') ||
+    nameLower.includes('confraterniza') ||
+    nameLower.includes('feira') ||
+    nameLower.includes('mostra') ||
+    nameLower.includes('noite')
+  ) {
+    return 'evento'
+  }
+  if (
+    nameLower.includes('feriado') ||
+    nameLower.includes('páscoa') ||
+    nameLower.includes('pascoa') ||
+    nameLower.includes('tiradentes') ||
+    nameLower.includes('independência') ||
+    nameLower.includes('independencia') ||
+    nameLower.includes('aparecida') ||
+    nameLower.includes('finados') ||
+    nameLower.includes('república') ||
+    nameLower.includes('republica') ||
+    nameLower.includes('trabalho') ||
+    nameLower.includes('carnaval') ||
+    nameLower.includes('corpus')
+  ) {
+    return 'feriado'
+  }
+  return 'recesso'
+}
+
+/**
  * Painel "Ano Letivo e Janelas de Feriados" — fonte única de verdade do
  * calendário. Antes vivia na página de Configurações (/configuracoes) e foi
  * movido para dentro do modal/página "Calendário e Matriz Pedagógica"
