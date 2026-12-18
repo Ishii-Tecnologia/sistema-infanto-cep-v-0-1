@@ -243,15 +243,23 @@ async function fetchFamiliesPage(
 function buildFamilySearchFilter(tokens: string[]): string | null {
   if (tokens.length === 0) return null
 
+  // Busca INSENSÍVEL a acentos: os tokens chegam já normalizados (minúsculas,
+  // sem diacríticos) e casam com os campos *_normalized gravados no banco
+  // (migração 0048 + hook search_normalized.pb.js). O telefone segue no campo
+  // original (só dígitos/traços).
   // Campos diretos casam com "~"; campos de retro-relação (guardians/children
   // via family_id) NESTE PocketBase só casam com o operador "?~" — o "~"
-  // simples falha silenciosamente para a relação invertida (a busca por nome
-  // de criança, ex. "Samira", não encontrava a família).
-  const directFields = ['reference_name', 'address', 'bairro', 'primary_phone']
+  // simples falha silenciosamente para a relação invertida.
+  const directFields = [
+    'reference_name_normalized',
+    'address_normalized',
+    'bairro_normalized',
+    'primary_phone',
+  ]
   const backRelationFields = [
-    'guardians_via_family_id.name',
+    'guardians_via_family_id.name_normalized',
     'guardians_via_family_id.phone',
-    'children_via_family_id.name',
+    'children_via_family_id.name_normalized',
   ]
 
   return tokens

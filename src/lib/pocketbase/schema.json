@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-17T23:07:33.218Z",
+  "generatedAt": "2026-12-18T12:08:02.224Z",
   "collections": [
     {
       "name": "users",
@@ -170,6 +170,30 @@
           "type": "bool",
           "required": false,
           "system": false
+        },
+        {
+          "name": "reference_name_normalized",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "address_normalized",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "bairro_normalized",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "primary_phone_normalized",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_families_ref_name ON families (reference_name)"]
@@ -251,6 +275,12 @@
         {
           "name": "participa_sala_aula",
           "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "name_normalized",
+          "type": "text",
           "required": false,
           "system": false
         }
@@ -359,6 +389,12 @@
         {
           "name": "photo",
           "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "name_normalized",
+          "type": "text",
           "required": false,
           "system": false
         }
