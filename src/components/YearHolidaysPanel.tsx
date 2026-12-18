@@ -457,6 +457,197 @@ export default function YearHolidaysPanel({
     }
   }
 
+  /** Ano resolvido (string ISO) que o painel vai sincronizar a partir de targetYear */
+  const resolveAnoRec = async (
+    targetYear: number,
+    startDate: string,
+  ): Promise<AnoLetivo | null> => {
+    let anoRec = selectedAnoLetivoRecord
+    if (!anoRec) {
+      anoRec = await schoolYearService.getByAno(targetYear)
+      if (!anoRec) {
+        anoRec = await schoolYearService.create({
+          ano: targetYear,
+          data_inicio: `${startDate} 00:00:00.000Z`,
+          status: 'ativo',
+          age_base_date: `${targetYear}-03-01 00:00:00.000Z`,
+        })
+      }
+      setSelectedAnoLetivoRecord(anoRec)
+    }
+    return anoRec
+  }
+
+  /**
+   * Reconcilia sabado_letivo/lessons com as janelas atualmente configuradas
+   * (recessSaturdays). Retorna a ação da geração, a contagem de sábados e
+   * quantos sábados voltaram a constar como letivos (reativados).
+   * É a mesma sincronização do botão "Sincronizar Calendário de Sábados",
+   * também chamada ao excluir uma janela de feriado (para reabilitar na hora
+   * os sábados que ela bloqueava).
+   */
+  const performCalendarSync = async (
+    recesses: RecessSaturday[],
+  ): Promise<{ action: string; count: number; reactivated: number }> => {
+    const targetYear = selectedYearNum || yearForm.year || new Date().getFullYear()
+    const normalizedConfig: SchoolYearConfig = {
+      ...yearForm,
+      year: targetYear,
+      ageBaseDate: yearForm.ageBaseDate || `${targetYear}-03-01`,
+    }
+    setYearForm(normalizedConfig)
+
+    // Garante que o ano letivo esteja salvo
+    const anoRec = await resolveAnoRec(targetYear, normalizedConfig.startDate)
+    if (!anoRec) {
+      throw new Error('Ano letivo não encontrado para sincronizar o calendário.')
+    }
+
+    // Sincroniza o calendário de aulas (lessons) — aplica a rotação de datas
+    // e (re)cria aulas faltantes respeitando o índice único idx_lessons_date
+    const res = await syncOrRegenerateCalendar(normalizedConfig, recesses)
+
+    // Sincroniza também a coleção sabado_letivo com todas as datas (letivas e não letivas)
+    const updatedLessons = await pb.collection('lessons').getFullList<Lesson>({
+      filter: `year=${targetYear}`,
+      sort: 'session_number',
+    })
+
+    const existingSabados = await schoolYearService.getSabados(anoRec.id)
+    const sabadosByLessonId = new Map<string, SabadoLetivo>()
+    const sabadosByDate = new Map<string, SabadoLetivo>()
+    for (const sab of existingSabados) {
+      if (sab.lesson_id) sabadosByLessonId.set(sab.lesson_id, sab)
+      const d = sab.data ? sab.data.split('T')[0] : ''
+      if (d) sabadosByDate.set(d, sab)
+    }
+
+    const reactivatedCountBefore = existingSabados.filter((s) => s.tipo !== 'letivo').length
+
+    // 1. Processa todas as aulas letivas
+    for (const l of updatedLessons) {
+      const lDate = l.date ? l.date.split('T')[0] : ''
+      const matchedSab =
+        sabadosByLessonId.get(l.id) || (lDate ? sabadosByDate.get(lDate) : undefined)
+      if (matchedSab) {
+        const currentSabDate = matchedSab.data ? matchedSab.data.split('T')[0] : ''
+        const patchPayload: Partial<SabadoLetivo> = {}
+        if (currentSabDate !== lDate) {
+          patchPayload.data = `${lDate} 00:00:00.000Z`
+        }
+        if (matchedSab.lesson_id !== l.id) {
+          patchPayload.lesson_id = l.id
+        }
+        if (matchedSab.tipo !== 'letivo') {
+          patchPayload.tipo = 'letivo'
+        }
+        if (!matchedSab.descricao && l.central_theme) {
+          patchPayload.descricao = l.central_theme
+        }
+        if (Object.keys(patchPayload).length > 0) {
+          try {
+            await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+          } catch (sabErr) {
+            console.warn('Atualização de sabado_letivo ignorada:', sabErr)
+          }
+        }
+      } else {
+        // Cria o sábado letivo correspondente
+        try {
+          const created = await schoolYearService.createSabado({
+            ano_letivo_id: anoRec.id,
+            data: `${lDate} 00:00:00.000Z`,
+            tipo: 'letivo',
+            descricao: l.central_theme || `Aula #${l.session_number}`,
+            lesson_id: l.id,
+            revisado: true,
+          })
+          sabadosByDate.set(lDate, created)
+          sabadosByLessonId.set(l.id, created)
+        } catch (createErr) {
+          console.warn('Criação de sabado_letivo ignorada:', createErr)
+        }
+      }
+    }
+
+    // 2. Processa os sábados não letivos (eventos, feriados, recessos) a partir de allEntries ou janelas
+    if (res.allEntries) {
+      for (const entry of res.allEntries) {
+        if (entry.tipo === 'letivo') continue
+        const matchedSab = sabadosByDate.get(entry.date)
+        const desc =
+          entry.nome ||
+          (entry.tipo === 'evento'
+            ? 'Evento Escolar'
+            : entry.tipo === 'feriado'
+              ? 'Feriado'
+              : 'Recesso Escolar')
+        if (matchedSab) {
+          const patchPayload: Partial<SabadoLetivo> = {}
+          if (matchedSab.tipo !== entry.tipo) {
+            patchPayload.tipo = entry.tipo
+          }
+          if (!matchedSab.descricao || matchedSab.descricao.startsWith('Aula #')) {
+            patchPayload.descricao = desc
+          }
+          if (matchedSab.lesson_id) {
+            patchPayload.lesson_id = ''
+          }
+          if (Object.keys(patchPayload).length > 0) {
+            try {
+              await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+            } catch (err) {
+              console.warn('Atualização de sábado não-letivo ignorada:', err)
+            }
+          }
+        } else {
+          try {
+            const created = await schoolYearService.createSabado({
+              ano_letivo_id: anoRec.id,
+              data: `${entry.date} 00:00:00.000Z`,
+              tipo: entry.tipo,
+              descricao: desc,
+              revisado: true,
+            })
+            sabadosByDate.set(entry.date, created)
+          } catch (createErr) {
+            console.warn('Criação de sábado não-letivo ignorada:', createErr)
+          }
+        }
+      }
+    }
+
+    // 3. Remove sabado_letivo órfãos: linhas de feriado/recesso/evento cuja data
+    // voltou a ser sábado letivo (ex.: exclusão da emenda de Tiradentes reabilita
+    // 17/04/2027). Sem isso a data aparecia duplicada na lista (letivo + órfão).
+    const nonLetivoEntryDates = new Set(
+      (res.allEntries ?? []).filter((e) => e.tipo !== 'letivo').map((e) => e.date),
+    )
+    const letivoTargetDates = new Set(
+      (res.allEntries ?? []).filter((e) => e.tipo === 'letivo').map((e) => e.date),
+    )
+    const sabsPreCleanup = await schoolYearService.getSabados(anoRec.id)
+    for (const sab of sabsPreCleanup) {
+      if (sab.tipo === 'letivo') continue
+      const d = sab.data ? sab.data.split('T')[0] : ''
+      if (d && letivoTargetDates.has(d) && !nonLetivoEntryDates.has(d)) {
+        try {
+          await schoolYearService.deleteSabado(sab.id)
+        } catch (rmErr) {
+          console.warn('Remoção de sabado_letivo órfão ignorada:', rmErr)
+        }
+      }
+    }
+
+    // Refetch sabados
+    const sabs = await schoolYearService.getSabados(anoRec.id)
+    setSabadosDoAno(sabs)
+
+    const reactivated = reactivatedCountBefore - sabs.filter((s) => s.tipo !== 'letivo').length
+
+    return { action: res.action, count: res.count, reactivated }
+  }
+
   const handleSyncCalendarDates = async () => {
     try {
       setSyncingCalendar(true)
@@ -480,144 +671,20 @@ export default function YearHolidaysPanel({
       // Primeiro salva as configurações no banco
       await saveSchoolYearAndRecesses(normalizedConfig, recessList)
 
-      // Garante que o ano letivo esteja salvo
-      let anoRec = selectedAnoLetivoRecord
-      if (!anoRec) {
-        anoRec = await schoolYearService.getByAno(targetYear)
-        if (!anoRec) {
-          anoRec = await schoolYearService.create({
-            ano: targetYear,
-            data_inicio: `${normalizedConfig.startDate} 00:00:00.000Z`,
-            status: 'ativo',
-            age_base_date: `${targetYear}-03-01 00:00:00.000Z`,
-          })
-        }
-        setSelectedAnoLetivoRecord(anoRec)
-      }
+      const syncRes = await performCalendarSync(recessList)
 
-      // Sincroniza o calendário de aulas (lessons)
-      const res = await syncOrRegenerateCalendar(normalizedConfig, recessList)
-
-      // Sincroniza também a coleção sabado_letivo com todas as datas (letivas e não letivas)
-      const updatedLessons = await pb.collection('lessons').getFullList<Lesson>({
-        filter: `year=${targetYear}`,
-        sort: 'session_number',
-      })
-
-      const existingSabados = await schoolYearService.getSabados(anoRec.id)
-      const sabadosByLessonId = new Map<string, SabadoLetivo>()
-      const sabadosByDate = new Map<string, SabadoLetivo>()
-      for (const sab of existingSabados) {
-        if (sab.lesson_id) sabadosByLessonId.set(sab.lesson_id, sab)
-        const d = sab.data ? sab.data.split('T')[0] : ''
-        if (d) sabadosByDate.set(d, sab)
-      }
-
-      // 1. Processa todas as aulas letivas
-      for (const l of updatedLessons) {
-        const lDate = l.date ? l.date.split('T')[0] : ''
-        const matchedSab =
-          sabadosByLessonId.get(l.id) || (lDate ? sabadosByDate.get(lDate) : undefined)
-        if (matchedSab) {
-          const currentSabDate = matchedSab.data ? matchedSab.data.split('T')[0] : ''
-          const patchPayload: Partial<SabadoLetivo> = {}
-          if (currentSabDate !== lDate) {
-            patchPayload.data = `${lDate} 00:00:00.000Z`
-          }
-          if (matchedSab.lesson_id !== l.id) {
-            patchPayload.lesson_id = l.id
-          }
-          if (matchedSab.tipo !== 'letivo') {
-            patchPayload.tipo = 'letivo'
-          }
-          if (!matchedSab.descricao && l.central_theme) {
-            patchPayload.descricao = l.central_theme
-          }
-          if (Object.keys(patchPayload).length > 0) {
-            try {
-              await schoolYearService.updateSabado(matchedSab.id, patchPayload)
-            } catch (sabErr) {
-              console.warn('Atualização de sabado_letivo ignorada:', sabErr)
-            }
-          }
-        } else {
-          // Cria o sábado letivo correspondente
-          try {
-            const created = await schoolYearService.createSabado({
-              ano_letivo_id: anoRec.id,
-              data: `${lDate} 00:00:00.000Z`,
-              tipo: 'letivo',
-              descricao: l.central_theme || `Aula #${l.session_number}`,
-              lesson_id: l.id,
-              revisado: true,
-            })
-            sabadosByDate.set(lDate, created)
-            sabadosByLessonId.set(l.id, created)
-          } catch (createErr) {
-            console.warn('Criação de sabado_letivo ignorada:', createErr)
-          }
-        }
-      }
-
-      // 2. Processa os sábados não letivos (eventos, feriados, recessos) a partir de allEntries ou janelas
-      if (res.allEntries) {
-        for (const entry of res.allEntries) {
-          if (entry.tipo === 'letivo') continue
-          const matchedSab = sabadosByDate.get(entry.date)
-          const desc =
-            entry.nome ||
-            (entry.tipo === 'evento'
-              ? 'Evento Escolar'
-              : entry.tipo === 'feriado'
-                ? 'Feriado'
-                : 'Recesso Escolar')
-          if (matchedSab) {
-            const patchPayload: Partial<SabadoLetivo> = {}
-            if (matchedSab.tipo !== entry.tipo) {
-              patchPayload.tipo = entry.tipo
-            }
-            if (!matchedSab.descricao || matchedSab.descricao.startsWith('Aula #')) {
-              patchPayload.descricao = desc
-            }
-            if (matchedSab.lesson_id) {
-              patchPayload.lesson_id = ''
-            }
-            if (Object.keys(patchPayload).length > 0) {
-              try {
-                await schoolYearService.updateSabado(matchedSab.id, patchPayload)
-              } catch (err) {
-                console.warn('Atualização de sábado não-letivo ignorada:', err)
-              }
-            }
-          } else {
-            try {
-              const created = await schoolYearService.createSabado({
-                ano_letivo_id: anoRec.id,
-                data: `${entry.date} 00:00:00.000Z`,
-                tipo: entry.tipo,
-                descricao: desc,
-                revisado: true,
-              })
-              sabadosByDate.set(entry.date, created)
-            } catch (createErr) {
-              console.warn('Criação de sábado não-letivo ignorada:', createErr)
-            }
-          }
-        }
-      }
-
-      // Refetch sabados
-      const sabs = await schoolYearService.getSabados(anoRec.id)
-      setSabadosDoAno(sabs)
-
+      const syncDescription =
+        syncRes.action === 'updated_dates'
+          ? `As datas dos ${syncRes.count} sábados foram ajustadas às novas janelas sem perder planos ou presenças.`
+          : syncRes.action === 'completed_matrix'
+            ? `A matriz de ${syncRes.count} sábados para ${normalizedConfig.year} foi atualizada e completada com sucesso.`
+            : `Foram gerados ${syncRes.count} sábados letivos para o ano ${normalizedConfig.year}.`
       toast({
         title: 'Calendário sincronizado com sucesso!',
         description:
-          res.action === 'updated_dates'
-            ? `As datas dos ${res.count} sábados foram ajustadas às novas janelas sem perder planos ou presenças.`
-            : res.action === 'completed_matrix'
-              ? `A matriz de ${res.count} sábados para ${normalizedConfig.year} foi atualizada e completada com sucesso.`
-              : `Foram gerados ${res.count} sábados letivos para o ano ${normalizedConfig.year}.`,
+          syncRes.reactivated > 0
+            ? `${syncDescription} ${syncRes.reactivated} sábado(s) voltaram a constar como letivos.`
+            : syncDescription,
       })
     } catch (err: any) {
       if (isAuthExpiredError(err)) {
@@ -742,13 +809,26 @@ export default function YearHolidaysPanel({
           ? recessList.filter((r) => !groupDates.has(r.date.split('T')[0]))
           : recessList.filter((_, i) => i !== recessToDeleteIndex)
       setRecessList(remaining)
+
+      // Reabilita imediatamente os sábados que a janela excluída bloqueava:
+      // sem isso, o sabado_letivo/lesson da data permanecia marcado como
+      // feriado/recesso (órfão) até uma sincronização manual do calendário.
+      let syncRes: { reactivated: number } | null = null
+      if (remaining.length !== recessList.length) {
+        syncRes = await performCalendarSync(remaining)
+      }
+
       toast({
         title: 'Sistema Infanto-CEP',
-        description: `A janela "${group?.nome}" foi removida com sucesso do calendário no Sistema Infanto-CEP.`,
+        description:
+          syncRes !== null
+            ? `A janela "${group?.nome}" foi removida do calendário no Sistema Infanto-CEP. ${syncRes.reactivated > 0 ? `${syncRes.reactivated} sábado(s) voltaram a constar como letivos.` : ''}`.trim()
+            : `A janela "${group?.nome}" foi removida com sucesso do calendário no Sistema Infanto-CEP.`,
       })
       setDeleteRecessModalOpen(false)
       setRecessToDeleteIndex(null)
       setRecessToDeleteGroup(null)
+      notifyDataChanged()
     } finally {
       setDeletingRecess(false)
     }
