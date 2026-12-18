@@ -30,6 +30,9 @@
  * - "Cadastro Cesta Básica" (checkbox da família, migração 0030) existe na
  *   exportação; na importação é OPCIONAL — CSVs antigos sem a coluna continuam
  *   importando e, quando a coluna existe, célula vazia não altera o valor.
+ * - Colunas de FOTO (Responsável 1/2 - Foto (URL), Foto da Criança (URL)) são
+ *   export-only: URL absoluta e clicável do arquivo no PocketBase (ou photo_url
+ *   legada); sem foto, célula vazia. A importação NUNCA as lê.
  * - A coluna "Sala" NÃO é lida na importação: a sala é calculada pela data de
  *   nascimento (mesmo critério do cadastro individual). Ela existe apenas na
  *   exportação.
@@ -41,6 +44,7 @@ import pb from '@/lib/pocketbase/client'
 import { Family, Guardian, Child, ClassroomId } from '@/types'
 import { toBirthDatePayload, normalizeBirthDateIso } from '@/services/families'
 import { normalizeSearchText } from '@/lib/familySearch'
+import { photoDisplayUrl } from '@/services/photos'
 
 export const CSV_HEADERS = [
   'Nome de Referência da Família',
@@ -53,10 +57,12 @@ export const CSV_HEADERS = [
   'Responsável 1 - Parentesco',
   'Responsável 1 - Nascimento',
   'Responsável 1 - Telefone',
+  'Responsável 1 - Foto (URL)',
   'Responsável 2 - Nome',
   'Responsável 2 - Parentesco',
   'Responsável 2 - Nascimento',
   'Responsável 2 - Telefone',
+  'Responsável 2 - Foto (URL)',
   'Responsáveis Extras (informativo)',
   'Nome da Criança',
   'Data de Nascimento da Criança',
@@ -64,12 +70,19 @@ export const CSV_HEADERS = [
   'Alergias',
   'Observações Médicas',
   'Autorização de Imagem',
+  'Foto da Criança (URL)',
 ] as const
 
-/** Cabeçalho esperado na importação: sem "Sala" (calculada) e sem
- * "Cadastro Cesta Básica" (opcional — CSVs antigos sem ela continuam válidos). */
+/** Cabeçalho esperado na importação: sem "Sala" (calculada), sem
+ * "Cadastro Cesta Básica" (opcional) e sem as colunas de URL de foto
+ * (export-only — CSVs antigos sem elas continuam válidos). */
 export const CSV_IMPORT_HEADERS: string[] = CSV_HEADERS.filter(
-  (h) => h !== 'Sala' && h !== 'Cadastro Cesta Básica',
+  (h) =>
+    h !== 'Sala' &&
+    h !== 'Cadastro Cesta Básica' &&
+    h !== 'Responsável 1 - Foto (URL)' &&
+    h !== 'Responsável 2 - Foto (URL)' &&
+    h !== 'Foto da Criança (URL)',
 )
 
 const SEP = ';'
@@ -184,10 +197,12 @@ function formatRow(
     g1?.relationship || '',
     isoToBrDate(g1?.birth_date),
     g1?.phone || '',
+    photoUrlFor(g1),
     g2?.name || '',
     g2?.relationship || '',
     isoToBrDate(g2?.birth_date),
     g2?.phone || '',
+    photoUrlFor(g2),
     extrasText,
   ]
 
@@ -199,10 +214,25 @@ function formatRow(
         child.allergies || '',
         child.medical_notes || '',
         boolToSimNao(child.image_authorized),
+        photoUrlFor(child),
       ]
-    : ['', '', '', '', '', '']
+    : ['', '', '', '', '', '', '']
 
   return [...base, ...childCols]
+}
+
+/**
+ * URL absoluta e clicável da foto (arquivo no PocketBase ou photo_url legada).
+ * Sem foto: célula vazia. Usada APENAS na exportação — a importação ignora
+ * estas colunas.
+ */
+function photoUrlFor(record?: (Guardian | Child) | undefined): string {
+  if (!record) return ''
+  try {
+    return photoDisplayUrl(record) || ''
+  } catch {
+    return ''
+  }
 }
 
 // ---------- Exportar ----------

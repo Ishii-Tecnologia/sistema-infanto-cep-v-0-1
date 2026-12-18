@@ -44,6 +44,8 @@ import {
   Users,
   UserPlus,
   Search,
+  Download,
+  Loader2,
   Phone,
   MapPin,
   Heart,
@@ -63,6 +65,7 @@ import { VoiceTextInput } from '@/components/VoiceTextInput'
 import { VoicePhoneInput } from '@/components/VoicePhoneInput'
 import { formatPhoneBR, onlyDigits } from '@/lib/phoneBR'
 import { FamiliesCsvTools } from '@/components/FamiliesCsvTools'
+import { exportFamiliesCsv } from '@/services/familiesCsv'
 
 // Sugestões do campo "Grau de Parentesco" (digitação livre continua valendo)
 const RELATIONSHIP_SUGGESTIONS = [
@@ -196,6 +199,43 @@ export default function FamiliesPage() {
   const canDeleteFamily = hasRole(['admin', 'dirigente'])
   // CSV (exportar/importar/modelo) fica visível apenas para Admin
   const canManageCsv = hasRole(['admin'])
+  // Exportação de CSV (com fotos como URL): disponível para todos os papéis com
+  // acesso de leitura à página (Admin, Dirigente, Professor e Auxiliar); os
+  // controles que GRAVAM (Importar/Modelo) continuam restritos ao Admin.
+  const [exportingCsv, setExportingCsv] = useState(false)
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true)
+    try {
+      // Mesma fonte do Exportar do Admin: busca TODAS as famílias no servidor
+      // com a busca ativa da tela (a exportação sai com o recorte da tela).
+      const all = await familyService.getForListAll(undefined, searchQuery)
+      if (all.length === 0) {
+        toast({
+          title: 'Nada para exportar',
+          description: searchQuery.trim()
+            ? `Nenhuma família casa com a busca "${searchQuery.trim()}". Limpe a busca para exportar todo o cadastro.`
+            : 'Nenhuma família cadastrada ainda no Sistema Infanto-CEP.',
+        })
+        return
+      }
+      exportFamiliesCsv(all)
+      toast({
+        title: 'CSV exportado',
+        description: `Arquivo com ${all.length} família(s) gerado${
+          searchQuery.trim() ? ' (com o filtro da busca aplicado)' : ''
+        }. Abra no Excel — os acentos são preservados e as URLs de foto ficam clicáveis.`,
+      })
+    } catch (err) {
+      toast({
+        title: 'Erro ao exportar CSV',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setExportingCsv(false)
+    }
+  }
 
   // Dados do Wizard (a família não tem mais campo de e-mail: o campo foi
   // retirado da interface na v0.0.172 e a coluna foi removida do banco na
@@ -831,6 +871,23 @@ export default function FamiliesPage() {
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          {/* Exportar CSV: visível para todos os papéis com acesso de leitura à
+              página (a busca ativa da tela define o recorte exportado). Os
+              controles que GRAVAM (Importar/Modelo) continuam só para Admin. */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportCsv}
+            disabled={exportingCsv}
+            title="Baixa um arquivo .csv com as famílias da busca atual, responsáveis e crianças (uma linha por criança), incluindo URLs clicáveis das fotos"
+          >
+            {exportingCsv ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4 mr-2" />
+            )}
+            {exportingCsv ? 'Exportando...' : 'Exportar CSV'}
+          </Button>
           {canManageCsv && (
             <FamiliesCsvTools
               families={families}

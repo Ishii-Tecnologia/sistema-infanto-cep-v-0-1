@@ -79,7 +79,9 @@ export function FamiliesCsvTools({
       exportFamiliesCsv(all)
       toast({
         title: 'CSV exportado',
-        description: `Arquivo com ${all.length} família(s) gerado. Abra no Excel — os acentos são preservados.`,
+        description: `Arquivo com ${all.length} família(s) gerado${
+          searchText.trim() ? ' (com o filtro da busca aplicado)' : ''
+        }. Abra no Excel — os acentos são preservados e as URLs de foto ficam clicáveis.`,
       })
     } catch (err) {
       toast({
@@ -174,7 +176,7 @@ export function FamiliesCsvTools({
           size="sm"
           onClick={handleExport}
           disabled={exporting || importing}
-          title="Baixa um arquivo .csv com todas as famílias, responsáveis e crianças (uma linha por criança)"
+          title="Baixa um arquivo .csv com as famílias da busca atual, responsáveis e crianças (uma linha por criança), incluindo URLs clicáveis das fotos"
         >
           {exporting ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
