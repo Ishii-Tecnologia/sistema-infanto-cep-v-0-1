@@ -86,6 +86,11 @@ export default function CalendarPage() {
   const [editingClassrooms, setEditingClassrooms] = useState(classrooms)
   const [savingClassrooms, setSavingClassrooms] = useState(false)
 
+  // Data de corte de idade do ANO LETIVO ATIVO, para exibir nos textos do modal
+  // de salas: usa age_base_date do ano ativo quando houver; padrão 01/03 do ano.
+  const ageCutoffDate = schoolYear?.ageBaseDate?.split('T')[0]?.split(' ')[0]
+  const ageCutoffLabel = ageCutoffDate ? formatDate(ageCutoffDate) : `01/03/${schoolYear.year}`
+
   // Estado e controle para alteração manual de Status do Ano Letivo
   const [updatingStatus, setUpdatingStatus] = useState(false)
 
@@ -1126,8 +1131,9 @@ export default function CalendarPage() {
             </DialogTitle>
             <DialogDescription className="text-xs">
               Ajuste os nomes/rótulos das salas (ex: <em>Sala D (Responsáveis)</em>) e as idades
-              mínima e máxima de cada turma. A classificação automática das crianças em 1º de março
-              passará a seguir essas novas faixas configuradas.
+              mínima e máxima de cada turma. A classificação automática das crianças na data de
+              corte do ano letivo ativo ({ageCutoffLabel}) passará a seguir essas novas faixas
+              configuradas.
             </DialogDescription>
           </DialogHeader>
 
@@ -1136,8 +1142,9 @@ export default function CalendarPage() {
               <p className="font-semibold text-xs mb-1">Regra Institucional:</p>
               <p className="text-[11px] leading-relaxed">
                 As crianças continuam sendo classificadas com base na idade completa até a data de
-                corte (1º de março). Ao alterar as idades de cada sala, novos cadastros e a
-                visualização dos crachás adotarão imediatamente os rótulos configurados.
+                corte ({ageCutoffLabel} — ano letivo {schoolYear.year}). Ao alterar as idades de
+                cada sala, novos cadastros e a visualização dos crachás adotarão imediatamente os
+                rótulos configurados.
               </p>
             </div>
 

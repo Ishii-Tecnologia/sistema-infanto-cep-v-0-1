@@ -11,7 +11,6 @@ import { Family, Guardian, Child, ClassroomId } from '@/types'
 import { Pencil } from 'lucide-react'
 import {
   calculateAgeOnCutoffDate,
-  classifyClassroomByBirthDate,
   formatClassroomAgeRange,
   formatDate,
   getChildClassroomBadge,

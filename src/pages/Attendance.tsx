@@ -160,13 +160,15 @@ export default function AttendancePage() {
       .then(([data, launchedIds, allFamilies, classChildren]) => {
         if (cancelled) return
         setLessons(data)
-        // Chamada lista somente crianças dentro da faixa etária da sala
-        // (idade em 01/03 do ano letivo — mesma regra da classificação).
+        // Chamada lista somente crianças dentro da faixa etária da sala — idade
+        // na DATA BASE do ano letivo ativo (ex.: 01/03/2027, ou a data
+        // customizada de ano_letivo.age_base_date), mesma regra da classificação.
         const rosterChildren = filterChildrenForClassroomRoster(
           classChildren,
           selectedClassroom,
           classrooms,
           schoolYear.year,
+          schoolYear.ageBaseDate,
         )
         setChildren(rosterChildren)
         childrenRef.current = rosterChildren
