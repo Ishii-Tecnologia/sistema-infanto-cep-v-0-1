@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { isNotFoundError } from '@/lib/pocketbase/errors'
 import { User, SystemSetting } from '@/types'
 
 export const settingsService = {
@@ -15,14 +16,28 @@ export const settingsService = {
     return result
   },
 
+  /**
+   * Devolve null APENAS quando a chave não existe (404). Falhas reais
+   * (rede, sessão expirada, permissão) PROPAGAM — engoli-las fazia as telas
+   * mostrarem o valor default como se a configuração salva tivesse sumido.
+   */
   async getSetting(key: string): Promise<any> {
+    let item: SystemSetting
     try {
-      const item = await pb
+      item = await pb
         .collection('system_settings')
         .getFirstListItem<SystemSetting>(`key = "${key}"`)
-      return typeof item.value === 'string' ? JSON.parse(item.value) : item.value
+    } catch (err) {
+      if (isNotFoundError(err)) return null
+      throw err
+    }
+    if (typeof item.value !== 'string') return item.value
+    try {
+      return JSON.parse(item.value)
     } catch (_) {
-      return null
+      // Valor gravado sem aspas/JSON válido: devolve o texto cru — o chamador
+      // normaliza; nunca mascarar como "chave inexistente".
+      return item.value
     }
   },
 

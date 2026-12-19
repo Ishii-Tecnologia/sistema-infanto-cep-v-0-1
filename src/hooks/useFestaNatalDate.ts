@@ -26,18 +26,37 @@ export function getFirstSundayOfDecember(year: number): string {
   return `${yy}-${mm}-${dd}`
 }
 
+/** true quando a data ISO (YYYY-MM-DD) existe de verdade no calendário (não é 31/02, mês 13, etc.). */
+function isValidCalendarDate(iso: string): boolean {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (!y || m < 1 || m > 12 || d < 1) return false
+  const daysInMonth = new Date(Date.UTC(y, m, 0, 12)).getUTCDate()
+  return d <= daysInMonth
+}
+
+/**
+ * Normaliza qualquer entrada (dd/mm/aaaa, ISO puro ou ISO com hora) para
+ * "YYYY-MM-DD". Aceita "05/12/2027" e "5/12/2027". Devolve '' quando a data
+ * não existe de verdade no calendário (31/02, mês 13) — nunca aceita data
+ * impossível.
+ */
 export function normalizeFestaNatalDate(raw: unknown): string {
   if (typeof raw === 'string') {
     const trimmed = raw.trim()
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return isValidCalendarDate(trimmed) ? trimmed : ''
+    }
     // aceita ISO com hora (ex.: valor vindo de um registro antigo)
     const iso = trimmed.split('T')[0].split(' ')[0]
-    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso
-    // aceita dd/mm/aaaa
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      return isValidCalendarDate(iso) ? iso : ''
+    }
+    // aceita dd/mm/aaaa (com 1 ou 2 dígitos de dia/mês, ex. "5/12/2027")
     const m = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
     if (m) {
       const [, d, mo, y] = m
-      return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`
+      const isoCandidate = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`
+      return isValidCalendarDate(isoCandidate) ? isoCandidate : ''
     }
   }
   return ''
@@ -46,19 +65,18 @@ export function normalizeFestaNatalDate(raw: unknown): string {
 /**
  * Busca a data configurada da Festa de Natal; sem configuração gravada,
  * devolve o primeiro domingo de dezembro do ano letivo ativo (default
- * dinâmico, nunca persistido como data fixa).
+ * dinâmico, nunca persistido como data fixa). Falhas de leitura (rede, sessão
+ * expirada) PROPAGAM — nunca são mascaradas como "sem configuração", o que
+ * apagava visualmente a data salva e fazia o campo parecer que o salvamento
+ * tinha falhado.
  */
 export async function fetchFestaNatalDate(): Promise<{ date: string; isDefault: boolean }> {
   const active = await schoolYearService.getActive().catch(() => null)
   const activeYear = active?.ano ?? 0
   const fallback = getFirstSundayOfDecember(activeYear || new Date().getFullYear())
-  try {
-    const raw = await settingsService.getSetting(FESTA_NATAL_DATE_KEY)
-    const normalized = normalizeFestaNatalDate(raw)
-    if (normalized) return { date: normalized, isDefault: false }
-  } catch {
-    // sem configuração: usa o default dinâmico
-  }
+  const raw = await settingsService.getSetting(FESTA_NATAL_DATE_KEY)
+  const normalized = normalizeFestaNatalDate(raw)
+  if (normalized) return { date: normalized, isDefault: false }
   return { date: fallback, isDefault: true }
 }
 
@@ -105,7 +123,7 @@ export function useFestaNatalDate() {
         .catch(() => {
           /* mantém valores anteriores */
         })
-        .finally(() => {
+        .finally(() {
           if (active) setLoading(false)
         })
     }

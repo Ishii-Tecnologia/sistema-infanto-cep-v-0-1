@@ -39,8 +39,17 @@ export function FestaNatalDateSettings() {
         setDateInput(res.date)
         setIsDefault(res.isDefault)
       })
-      .catch(() => {
-        /* mantém o campo vazio */
+      .catch((err) => {
+        // Falha de leitura (rede/sessão): nunca mostrar o default como se a
+        // configuração salva tivesse sumido — avisa e mantém o campo vazio.
+        if (active) {
+          setDateInput('')
+          toast({
+            title: 'Sistema Infanto-CEP',
+            description: `Não foi possível carregar a data salva: ${getErrorMessage(err)}`,
+            variant: 'destructive',
+          })
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -56,6 +65,7 @@ export function FestaNatalDateSettings() {
     return () => {
       active = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   /** Persiste a data escolhida em system_settings (chave festa_natal_date). */
@@ -76,7 +86,11 @@ export function FestaNatalDateSettings() {
         normalized,
         'Data da Festa de Natal do ano letivo ativo (aparece ao final da lista de sábados do Calendário)',
       )
-      setIsDefault(false)
+      // O campo passa a refletir EXATAMENTE o que foi gravado (normalizado),
+      // não o texto digitado — prova visual do valor que chegou ao banco.
+      const saved = await fetchFestaNatalDate()
+      setDateInput(saved.isDefault ? '' : saved.date)
+      setIsDefault(saved.isDefault)
       // Revalida o cartão da Festa de Natal no Calendário (se montado).
       notifyFestaNatalDateChanged()
       toast({
@@ -101,9 +115,9 @@ export function FestaNatalDateSettings() {
       await settingsService.updateSetting(FESTA_NATAL_DATE_KEY, '', '')
       const fallbackYear = activeYear || new Date().getFullYear()
       setDateInput(getFirstSundayOfDecember(fallbackYear))
+      setIsDefault(true)
       // Revalida o cartão da Festa de Natal no Calendário (se montado).
       notifyFestaNatalDateChanged()
-      setIsDefault(true)
       toast({
         title: 'Sistema Infanto-CEP',
         description: `Configuração removida — usando o primeiro domingo de dezembro de ${fallbackYear} como default.`,
