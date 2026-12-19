@@ -195,7 +195,6 @@ export default function YearHolidaysPanel({
               ? found.winter_break_start.split('T')[0]
               : '',
             winterBreakEnd: found.winter_break_end ? found.winter_break_end.split('T')[0] : '',
-            christmasDate: found.christmas_date ? found.christmas_date.split('T')[0] : '',
           })
 
           const [sabs, jans] = await Promise.all([
@@ -221,7 +220,6 @@ export default function YearHolidaysPanel({
             ageBaseDate: `${selectedYearNum}-03-01`,
             winterBreakStart: '',
             winterBreakEnd: '',
-            christmasDate: '',
           })
           setSabadosDoAno([])
           setJanelasDoAno([])
@@ -437,9 +435,9 @@ export default function YearHolidaysPanel({
         winter_break_end: normalizedConfig.winterBreakEnd
           ? `${normalizedConfig.winterBreakEnd} 00:00:00.000Z`
           : undefined,
-        christmas_date: normalizedConfig.christmasDate
-          ? `${normalizedConfig.christmasDate} 00:00:00.000Z`
-          : undefined,
+        // christmas_date fora do payload: o salvamento deste painel NUNCA toca a
+        // data da Festa de Natal — ela vive em system_settings (festa_natal_date),
+        // editada só em Configurações > Parâmetros.
       }
 
       if (anoRec) {
@@ -1285,22 +1283,6 @@ export default function YearHolidaysPanel({
               <DatePickerBR
                 value={yearForm.winterBreakEnd || ''}
                 onChange={(val) => setYearForm({ ...yearForm, winterBreakEnd: val })}
-                disabled={readOnly}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold">Data da Festa de Natal</Label>
-                {yearForm.christmasDate && (
-                  <span className="text-[10px] text-indigo-600 font-mono font-medium">
-                    {formatDate(yearForm.christmasDate)}
-                  </span>
-                )}
-              </div>
-              <DatePickerBR
-                value={yearForm.christmasDate || ''}
-                onChange={(val) => setYearForm({ ...yearForm, christmasDate: val })}
                 disabled={readOnly}
               />
             </div>

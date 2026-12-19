@@ -34,7 +34,8 @@ export interface SchoolYearConfig {
   ageBaseDate: string // ex: "2027-03-01"
   winterBreakStart?: string // ex: "2027-07-04"
   winterBreakEnd?: string // ex: "2027-07-18"
-  christmasDate?: string // ex: "2027-12-11"
+  // christmasDate removida (v0.0.332): a data da Festa de Natal vive em
+  // system_settings (festa_natal_date), editada só em Configurações > Parâmetros.
 }
 
 export interface RecessSaturday {
@@ -78,7 +79,6 @@ const DEFAULT_SCHOOL_YEAR: SchoolYearConfig = {
   ageBaseDate: `${CURRENT_YEAR}-03-01`,
   winterBreakStart: `${CURRENT_YEAR}-07-04`,
   winterBreakEnd: `${CURRENT_YEAR}-07-18`,
-  christmasDate: `${CURRENT_YEAR}-12-04`,
 }
 
 const DEFAULT_RECESS_SATURDAYS: RecessSaturday[] = []
@@ -178,9 +178,6 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           winterBreakEnd: activeAno.winter_break_end
             ? activeAno.winter_break_end.split('T')[0]
             : `${syYear}-07-18`,
-          christmasDate: activeAno.christmas_date
-            ? activeAno.christmas_date.split('T')[0]
-            : `${syYear}-12-04`,
         })
 
         // Carrega janelas de feriado daquele ano
@@ -211,7 +208,6 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ageBaseDate: sy.ageBaseDate || `${syYear}-03-01`,
           winterBreakStart: sy.winterBreakStart || `${syYear}-07-04`,
           winterBreakEnd: sy.winterBreakEnd || `${syYear}-07-18`,
-          christmasDate: sy.christmasDate || `${syYear}-12-04`,
         })
 
         const holidaysKey = `holidays_${syYear}`
@@ -278,7 +274,6 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const cleanWEnd = newYear.winterBreakEnd
       ? newYear.winterBreakEnd.split('T')[0].split(' ')[0]
       : ''
-    const cleanXmas = newYear.christmasDate ? newYear.christmasDate.split('T')[0].split(' ')[0] : ''
 
     const payload = {
       ano: newYear.year,
@@ -288,7 +283,8 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       age_base_date: `${cleanAgeBase} 00:00:00.000Z`,
       winter_break_start: cleanWStart ? `${cleanWStart} 00:00:00.000Z` : undefined,
       winter_break_end: cleanWEnd ? `${cleanWEnd} 00:00:00.000Z` : undefined,
-      christmas_date: cleanXmas ? `${cleanXmas} 00:00:00.000Z` : undefined,
+      // christmas_date fora do payload: o salvamento aqui NUNCA toca a data da
+      // Festa de Natal (system_settings.festa_natal_date, editada em Configurações).
     }
 
     if (anoRecord) {
