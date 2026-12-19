@@ -853,50 +853,78 @@ export default function YearHolidaysPanel({
       }
     }
 
-    // 3. Remove sabado_letivo órfãos: linhas de feriado/recesso/evento cuja data
-    // voltou a ser sábado letivo (ex.: exclusão da emenda de Tiradentes reabilita
-    // 17/04/2027). Sem isso a data aparecia duplicada na lista (letivo + órfão).
-    // Quando NÃO existe outra linha letiva na data (caso do 20/11/2027 'Feriado'
-    // sem janela ativa e sem aula própria), a linha NÃO é apagada: ela volta a
-    // ser letiva — regra geral: dentro do intervalo, todo sábado sem janela
-    // ativa é letivo. A aula, se existir noutra data, é vinculada pelo passo 1.
-    const nonLetivoEntryDates = new Set(
-      (res.allEntries ?? []).filter((e) => e.tipo !== 'letivo').map((e) => e.date),
-    )
-    const letivoTargetDates = new Set(
-      (res.allEntries ?? []).filter((e) => e.tipo === 'letivo').map((e) => e.date),
-    )
+    // 3. Reconcilia sábados NÃO-letivos DENTRO do intervalo Início →
+    // Encerramento: com janela ativa na data permanecem como estão (regra 3 —
+    // ex.: 20/11/2027 Zumbi e Consciência Negra, sábados de julho); SEM janela
+    // ativa voltam a letivo — MESMO sem aula vinculada (ex.: 16/10/2027
+    // 'recesso'/'aula normal' com lesson_id vazio, resíduo de janela já
+    // excluída que a geração via no parâmetro local). Antes esta etapa só
+    // reagia quando a data constava como letiva em allEntries; qualquer linha
+    // órfã fora desse conjunto (ou com a geração rodando sobre a lista local)
+    // permanecia recesso para sempre. A aula do dia, se existir, é vinculada
+    // e reativada quando cancelada (presenças e planos nunca excluídos).
+    // Duplicidade na mesma data: mantida a linha letiva, os órfãos são
+    // removidos como antes.
     for (const sab of [...workingSabs]) {
       if (sab.tipo === 'letivo') continue
       const d = sab.data ? sab.data.split('T')[0] : ''
-      if (d && letivoTargetDates.has(d) && !nonLetivoEntryDates.has(d)) {
-        const letivoRowOnDate = workingSabs.find(
-          (o) => o.id !== sab.id && o.tipo === 'letivo' && (o.data || '').split('T')[0] === d,
-        )
-        if (letivoRowOnDate) {
-          try {
-            await schoolYearService.deleteSabado(sab.id)
-            sabadosByDate.delete(d)
-            const idx = workingSabs.indexOf(sab)
-            if (idx >= 0) workingSabs.splice(idx, 1)
-          } catch (rmErr) {
-            console.warn('Remoção de sabado_letivo órfão ignorada:', rmErr)
+      if (!d) continue
+      if (janelaByDate.has(d)) continue // janela ativa cobre a data
+      if (d < startIso || d > endIso) continue // fora do intervalo: passo 2.7 cuida
+      const letivoRowOnDate = workingSabs.find(
+        (o) => o.id !== sab.id && o.tipo === 'letivo' && (o.data || '').split('T')[0] === d,
+      )
+      if (letivoRowOnDate) {
+        try {
+          await schoolYearService.deleteSabado(sab.id)
+          sabadosByDate.delete(d)
+          const idx = workingSabs.indexOf(sab)
+          if (idx >= 0) workingSabs.splice(idx, 1)
+        } catch (rmErr) {
+          console.warn('Remoção de sabado_letivo órfão ignorada:', rmErr)
+        }
+      } else {
+        // Vincula a aula do próprio dia quando a linha não tem vínculo — cobre
+        // também registros sem aula vinculada (16/10/2027).
+        let lesson = sab.lesson_id ? lessonById.get(sab.lesson_id) : undefined
+        if (!lesson) {
+          lesson = updatedLessons.find((l) => l.date && l.date.split('T')[0] === d)
+        }
+        const patchPayload: Partial<SabadoLetivo> = { tipo: 'letivo' }
+        if (lesson && sab.lesson_id !== lesson.id) patchPayload.lesson_id = lesson.id
+        // Preserva a descrição atual quando não há tema de aula para aplicar
+        patchPayload.descricao = lesson?.central_theme || sab.descricao || 'Letivo'
+        try {
+          const previousLessonLink = sab.lesson_id
+          await withRetry(() => schoolYearService.updateSabado(sab.id, patchPayload))
+          Object.assign(sab, patchPayload)
+          if (previousLessonLink && patchPayload.lesson_id !== previousLessonLink) {
+            sabadosByLessonId.delete(previousLessonLink)
           }
-        } else {
-          const lesson = sab.lesson_id ? lessonById.get(sab.lesson_id) : undefined
-          const desc = lesson?.central_theme || 'Letivo'
-          try {
-            await withRetry(() =>
-              schoolYearService.updateSabado(sab.id, { tipo: 'letivo', descricao: desc }),
-            )
-            sab.tipo = 'letivo'
-            sab.descricao = desc
-          } catch (raErr) {
-            console.warn('Reativação de sabado_letivo órfão ignorada:', raErr)
+          if (patchPayload.lesson_id) {
+            sabadosByLessonId.set(patchPayload.lesson_id, sab)
+            // Aula cancelada por janela antiga volta a programada
+            const linked = lessonById.get(patchPayload.lesson_id)
+            if (linked && linked.status === 'canceled') {
+              try {
+                await withRetry(() =>
+                  pb.collection('lessons').update(linked.id, {
+                    status: 'scheduled',
+                    cancel_reason: '',
+                  }),
+                )
+                linked.status = 'scheduled'
+              } catch (lErr) {
+                console.warn('Reativação da aula ignorada:', lErr)
+              }
+            }
           }
+        } catch (raErr) {
+          console.warn('Reativação de sabado_letivo órfão ignorada:', raErr)
         }
       }
     }
+
     // Sem refetch final de sabado_letivo: workingSabs é a cópia de trabalho que
     // acompanhou todas as escritas — é exatamente o estado pós-sincronização
     // (o Calendário (pai) refaz a própria carga via onDataChanged).
