@@ -136,18 +136,37 @@ export interface SaturdayEntry {
 }
 
 /**
- * Dezembro fica FORA das datas letivas: nenhum sábado de dezembro é gerado
- * como letivo (decisão do usuário). A Festa de Natal (configurável em
- * Configurações > Parâmetros, hook useFestaNatalDate) aparece ao final da
- * lista de sábados do Calendário apenas como cartão informativo.
+ * Último sábado de novembro do ano informado — fallback da geração quando o
+ * ano letivo não tem "Data de Encerramento (Prevista)" preenchida.
+ */
+export function getLastSaturdayOfNovember(year: number): string {
+  const lastNovDay = new Date(Date.UTC(year, 11, 0, 12, 0, 0)) // dia 0 de dezembro = 30/11
+  while (lastNovDay.getUTCDay() !== 6) {
+    lastNovDay.setUTCDate(lastNovDay.getUTCDate() - 1)
+  }
+  const y = lastNovDay.getUTCFullYear()
+  const m = String(lastNovDay.getUTCMonth() + 1).padStart(2, '0')
+  const d = String(lastNovDay.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Sábados letivos vão da Data de Início das Aulas até a Data de Encerramento
+ * (Prevista) do ano letivo. Quando a data de encerramento não é informada, o
+ * limite cai no último sábado de novembro — comportamento que antes era uma
+ * regra fixa ("dezembro fora do letivo") e agora é CONSEQUÊNCIA do limite: se
+ * o encerramento previsto cair em dezembro, os sábados de dezembro até ele
+ * viram letivos normalmente. A Festa de Natal (configurável em Configurações >
+ * Parâmetros, hook useFestaNatalDate) aparece ao final da lista do Calendário
+ * apenas como cartão informativo, nunca como aula.
  */
 export const DECEMBER_MONTH = 12
 
 /**
  * Percorre TODOS os sábados entre startDate e endDate (inclusive).
  * Se endDateStr for fornecido, percorre até a data de encerramento configurada.
- * Se endDateStr não for fornecido, gera até atingir `fallbackCount` sábados letivos (padrão 30).
- * Sábados de DEZEMBRO são sempre ignorados (fora das datas letivas).
+ * Se endDateStr não for fornecido, percorre até o último sábado de novembro do
+ * ano da data de início (fallbackCount vira apenas guarda extra de segurança).
  */
 export function generateAllSaturdaysBetween(
   startDateStr: string,
@@ -160,7 +179,8 @@ export function generateAllSaturdaysBetween(
     throw new Error('Data de início do ano letivo não informada ou inválida.')
   }
 
-  const cleanEnd = toIsoDateOnly(endDateStr)
+  const cleanEnd =
+    toIsoDateOnly(endDateStr) || getLastSaturdayOfNovember(Number(cleanStart.split('-')[0]))
 
   const [startYear, startMonth, startDay] = cleanStart.split('-').map(Number)
   if (!startYear || !startMonth || !startDay) {
@@ -208,12 +228,12 @@ export function generateAllSaturdaysBetween(
     const d = String(current.getUTCDate()).padStart(2, '0')
     const dateStr = `${y}-${m}-${d}`
 
-    // Dezembro fora do calendário letivo: pula o sábado sem gerar entrada
-    // (nem letiva, nem de recesso — a Festa de Natal é exibida à parte).
-    if (current.getUTCMonth() + 1 === DECEMBER_MONTH) {
-      current.setUTCDate(current.getUTCDate() + 7)
-      continue
-    }
+    // Sem regra fixa de dezembro: o limite da geração é a Data de Encerramento
+    // (Prevista) — com o fallback do último sábado de novembro, sábados de
+    // dezembro ficam de fora apenas porque o encerramento os antecede. Se o
+    // encerramento cair em dezembro, eles entram como letivos (ou como
+    // recesso/feriado, se cobertos por janela). A Festa de Natal é exibida à
+    // parte, como cartão informativo ao final da lista.
 
     const rec = recessMap.get(dateStr)
     if (rec) {

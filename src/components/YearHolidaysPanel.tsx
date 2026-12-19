@@ -1253,6 +1253,10 @@ export default function YearHolidaysPanel({
                 onChange={(val) => setYearForm({ ...yearForm, endDate: val })}
                 disabled={readOnly}
               />
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                Limite da sincronização de sábados: sem ela, o fim é o último sábado de novembro; se
+                cair em dezembro, os sábados de dezembro até ela viram letivos.
+              </p>
             </div>
 
             <div className="space-y-1">
