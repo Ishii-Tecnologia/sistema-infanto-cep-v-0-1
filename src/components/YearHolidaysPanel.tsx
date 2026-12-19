@@ -43,6 +43,7 @@ import pb from '@/lib/pocketbase/client'
 import { isAuthExpiredError, getFriendlySyncErrorMessage } from '@/lib/pocketbase/errors'
 import { groupJanelas, nextDay, toIsoDay, JanelaGroup } from '@/services/janelaGrouping'
 import { getLastSaturdayOfNovember } from '@/services/calendarGenerator'
+import { withRetry } from '@/services/lessonsDateRotation'
 
 /**
  * Deriva o tipo de sabado_letivo a partir do nome da janela de feriado
@@ -553,23 +554,29 @@ export default function YearHolidaysPanel({
       throw new Error('Ano letivo não encontrado para sincronizar o calendário.')
     }
 
-    // Janelas ativas gravadas em janela_feriado também bloqueiam seus sábados,
-    // mesmo que não estejam na lista local de recessos (ex.: 03/07/2027 coberto
-    // pela janela "Férias de Julho / Recesso Escolar"): sem isso o sábado
-    // permanecia "letivo" com aula vinculada após a sincronização.
-    const janelasAtivas = await schoolYearService
-      .getJanelas(anoRec.id)
-      .catch(() => [] as JanelaFeriado[])
+    // Fonte única de bloqueio: APENAS as janelas ATIVAS gravadas em
+    // janela_feriado. A lista local/system_settings (recesses) pode conter
+    // resíduos de janelas já excluídas (ex.: 16/10/2027 "Reunião da equipe") e
+    // fazia sábados sem janela ativa permanecerem recesso/feriado após a
+    // sincronização. Regra: dentro do intervalo Início → Encerramento, todo
+    // sábado SEM janela ativa é letivo; com janela ativa, mantém o tipo dela.
+    // Se a leitura das janelas falhar, cai no parâmetro recebido para não
+    // sincronizar sem nenhuma exclusão.
+    let janelasFetchOk = true
+    let janelasAtivas: JanelaFeriado[] = []
+    try {
+      janelasAtivas = await schoolYearService.getJanelas(anoRec.id)
+    } catch (jErr) {
+      janelasFetchOk = false
+      console.warn('Leitura de janelas de feriado falhou; usando lista local:', jErr)
+    }
     const janelaRecesses: RecessSaturday[] = janelasAtivas
       .map((j) => ({
         date: j.data_inicio ? j.data_inicio.split('T')[0] : '',
         name: j.nome || 'Feriado / Recesso',
       }))
       .filter((r) => r.date)
-    const recessesForSync = [
-      ...recesses,
-      ...janelaRecesses.filter((j) => !recesses.some((r) => toIsoDay(r.date) === j.date)),
-    ]
+    const recessesForSync = janelasFetchOk ? janelaRecesses : recesses
 
     // Sincroniza o calendário de aulas (lessons) — aplica a rotação de datas
     // e (re)cria aulas faltantes respeitando o índice único idx_lessons_date
@@ -653,13 +660,32 @@ export default function YearHolidaysPanel({
         if (matchedSab.tipo !== 'letivo') {
           patchPayload.tipo = 'letivo'
         }
-        if (!matchedSab.descricao && l.central_theme) {
+        // Ao reativar (não-letivo → letivo) a descrição volta a ser o tema da
+        // aula — não pode permanecer o nome da janela antiga (ex.: "Reunião da
+        // equipe - sem alunos" no 16/10/2027).
+        if (l.central_theme && (matchedSab.tipo !== 'letivo' || !matchedSab.descricao)) {
           patchPayload.descricao = l.central_theme
         }
         if (Object.keys(patchPayload).length > 0) {
           try {
-            await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+            await withRetry(() => schoolYearService.updateSabado(matchedSab.id, patchPayload))
             Object.assign(matchedSab, patchPayload)
+            // Aula cancelada pela janela antiga (ex.: 20/11/2027): a janela não
+            // existe mais, então a aula volta a programada (presenças/planos
+            // preservados — nada é excluído).
+            if (patchPayload.tipo === 'letivo' && l.status === 'canceled') {
+              try {
+                await withRetry(() =>
+                  pb.collection('lessons').update(l.id, {
+                    status: 'scheduled',
+                    cancel_reason: '',
+                  }),
+                )
+                l.status = 'scheduled'
+              } catch (lErr) {
+                console.warn('Reativação da aula ignorada:', lErr)
+              }
+            }
             if (previousLessonLink && patchPayload.lesson_id !== previousLessonLink) {
               sabadosByLessonId.delete(previousLessonLink)
             }
@@ -674,14 +700,18 @@ export default function YearHolidaysPanel({
       } else {
         // Cria o sábado letivo correspondente
         try {
-          const created = await schoolYearService.createSabado({
-            ano_letivo_id: anoRec.id,
-            data: `${lDate} 00:00:00.000Z`,
-            tipo: 'letivo',
-            descricao: l.central_theme || `Aula #${l.session_number}`,
-            lesson_id: l.id,
-            revisado: true,
-          })
+          // withRetry: sem ele um 429 (Too Many Requests) descartava em
+          // silêncio a criação das linhas letivas (ex.: 27/11/2027 sumia da lista).
+          const created = await withRetry(() =>
+            schoolYearService.createSabado({
+              ano_letivo_id: anoRec.id,
+              data: `${lDate} 00:00:00.000Z`,
+              tipo: 'letivo',
+              descricao: l.central_theme || `Aula #${l.session_number}`,
+              lesson_id: l.id,
+              revisado: true,
+            }),
+          )
           sabadosByDate.set(lDate, created)
           sabadosByLessonId.set(l.id, created)
         } catch (createErr) {
@@ -722,7 +752,7 @@ export default function YearHolidaysPanel({
           if (Object.keys(patchPayload).length > 0) {
             try {
               const previousLessonLink = matchedSab.lesson_id
-              await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+              await withRetry(() => schoolYearService.updateSabado(matchedSab.id, patchPayload))
               Object.assign(matchedSab, patchPayload)
               if (previousLessonLink && patchPayload.lesson_id === '') {
                 sabadosByLessonId.delete(previousLessonLink)
@@ -776,7 +806,7 @@ export default function YearHolidaysPanel({
       if (sab.lesson_id) patchPayload.lesson_id = ''
       try {
         const previousLessonLink = sab.lesson_id
-        await schoolYearService.updateSabado(sab.id, patchPayload)
+        await withRetry(() => schoolYearService.updateSabado(sab.id, patchPayload))
         Object.assign(sab, patchPayload)
         if (previousLessonLink) sabadosByLessonId.delete(previousLessonLink)
       } catch (err) {
@@ -826,6 +856,10 @@ export default function YearHolidaysPanel({
     // 3. Remove sabado_letivo órfãos: linhas de feriado/recesso/evento cuja data
     // voltou a ser sábado letivo (ex.: exclusão da emenda de Tiradentes reabilita
     // 17/04/2027). Sem isso a data aparecia duplicada na lista (letivo + órfão).
+    // Quando NÃO existe outra linha letiva na data (caso do 20/11/2027 'Feriado'
+    // sem janela ativa e sem aula própria), a linha NÃO é apagada: ela volta a
+    // ser letiva — regra geral: dentro do intervalo, todo sábado sem janela
+    // ativa é letivo. A aula, se existir noutra data, é vinculada pelo passo 1.
     const nonLetivoEntryDates = new Set(
       (res.allEntries ?? []).filter((e) => e.tipo !== 'letivo').map((e) => e.date),
     )
@@ -836,17 +870,33 @@ export default function YearHolidaysPanel({
       if (sab.tipo === 'letivo') continue
       const d = sab.data ? sab.data.split('T')[0] : ''
       if (d && letivoTargetDates.has(d) && !nonLetivoEntryDates.has(d)) {
-        try {
-          await schoolYearService.deleteSabado(sab.id)
-          sabadosByDate.delete(d)
-          const idx = workingSabs.indexOf(sab)
-          if (idx >= 0) workingSabs.splice(idx, 1)
-        } catch (rmErr) {
-          console.warn('Remoção de sabado_letivo órfão ignorada:', rmErr)
+        const letivoRowOnDate = workingSabs.find(
+          (o) => o.id !== sab.id && o.tipo === 'letivo' && (o.data || '').split('T')[0] === d,
+        )
+        if (letivoRowOnDate) {
+          try {
+            await schoolYearService.deleteSabado(sab.id)
+            sabadosByDate.delete(d)
+            const idx = workingSabs.indexOf(sab)
+            if (idx >= 0) workingSabs.splice(idx, 1)
+          } catch (rmErr) {
+            console.warn('Remoção de sabado_letivo órfão ignorada:', rmErr)
+          }
+        } else {
+          const lesson = sab.lesson_id ? lessonById.get(sab.lesson_id) : undefined
+          const desc = lesson?.central_theme || 'Letivo'
+          try {
+            await withRetry(() =>
+              schoolYearService.updateSabado(sab.id, { tipo: 'letivo', descricao: desc }),
+            )
+            sab.tipo = 'letivo'
+            sab.descricao = desc
+          } catch (raErr) {
+            console.warn('Reativação de sabado_letivo órfão ignorada:', raErr)
+          }
         }
       }
     }
-
     // Sem refetch final de sabado_letivo: workingSabs é a cópia de trabalho que
     // acompanhou todas as escritas — é exatamente o estado pós-sincronização
     // (o Calendário (pai) refaz a própria carga via onDataChanged).
