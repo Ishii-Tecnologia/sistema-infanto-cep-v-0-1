@@ -71,6 +71,47 @@ describe('generateAllSaturdaysBetween — limite pela Data de Encerramento', () 
     expect(generateAllSaturdaysBetween('2027-03-06', '2027-02-28')).toHaveLength(0)
   })
 
+  it('caso 2027 com janelas reais: as 4 regras do usuário valendo juntas', () => {
+    // Regra 1: intervalo início→encerramento do ano ativo (13/11); regra 2:
+    // sábados do recesso de meio de ano (julho) não são letivos; regra 3:
+    // janelas/exclusões individuais viram não-letivo sobrepondo a data.
+    const janelas = [
+      { date: '2027-03-27', name: 'Sábado de Páscoa (Páscoa 28/03)' },
+      { date: '2027-05-01', name: 'Dia do Trabalho' },
+      { date: '2027-05-29', name: 'Sábado emenda de Corpus Christi (27/05)' },
+      { date: '2027-07-03', name: 'Férias de Julho / Recesso Escolar' },
+      { date: '2027-07-10', name: 'Férias de Julho / Recesso Escolar' },
+      { date: '2027-07-17', name: 'Férias de Julho / Recesso Escolar' },
+      { date: '2027-07-24', name: 'Férias de Julho / Recesso Escolar' },
+      { date: '2027-07-31', name: 'Férias de Julho / Recesso Escolar' },
+      { date: '2027-09-04', name: 'Sábado emenda da Independência (07/09)' },
+      { date: '2027-10-09', name: 'Sábado emenda N. Sra. Aparecida (12/10)' },
+      { date: '2027-10-30', name: 'Sábado emenda Finados (02/11)' },
+      { date: '2027-11-13', name: 'Sábado emenda Proclamação da República (15/11)' },
+      { date: '2027-11-20', name: 'Sábado Dia Nacional de Zumbi e da Consciência Negra' },
+    ]
+    const entries = generateAllSaturdaysBetween('2027-03-06', '2027-11-13', janelas)
+    // Regra 2: nenhum sábado de julho é letivo; regra 3: nenhuma janela é letiva
+    for (const j of janelas) {
+      expect(entries.find((e) => e.date === j.date)?.tipo).toBe(
+        j.name.includes('Julho') ? 'recesso' : 'feriado',
+      )
+    }
+    // Regra 1: nada é gerado após o encerramento (nem em dezembro)
+    expect(entries.filter((e) => e.date > '2027-11-13')).toHaveLength(0)
+    expect(entries.find((e) => e.date === '2027-11-06')?.tipo).toBe('letivo')
+    // 17/04/2027 segue letivo (nenhuma janela/exclusão nele)
+    expect(entries.find((e) => e.date === '2027-04-17')?.tipo).toBe('letivo')
+  })
+
+  it('janela de feriado sobre sábado no fim do intervalo é não-letiva (regra 3)', () => {
+    // 13/11/2027 = encerramento E sábado emenda da República
+    const entries = generateAllSaturdaysBetween('2027-03-06', '2027-11-13', [
+      { date: '2027-11-13', name: 'Sábado emenda Proclamação da República (15/11)' },
+    ])
+    expect(entries.find((e) => e.date === '2027-11-13')?.tipo).toBe('feriado')
+  })
+
   it('DECEMBER_MONTH segue exportado como referência documental', () => {
     expect(DECEMBER_MONTH).toBe(12)
   })

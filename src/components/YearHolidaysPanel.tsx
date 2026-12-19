@@ -73,7 +73,10 @@ function tipoFromJanelaNome(nome: string): 'feriado' | 'recesso' | 'evento' {
     nameLower.includes('republica') ||
     nameLower.includes('trabalho') ||
     nameLower.includes('carnaval') ||
-    nameLower.includes('corpus')
+    nameLower.includes('corpus') ||
+    nameLower.includes('zumbi') ||
+    nameLower.includes('consciência') ||
+    nameLower.includes('consciencia')
   ) {
     return 'feriado'
   }
@@ -597,9 +600,24 @@ export default function YearHolidaysPanel({
 
     const reactivatedCountBefore = existingSabados.filter((s) => s.tipo !== 'letivo').length
 
+    // Regras 1 e 3 do usuário: a lista de letivos cobre APENAS o intervalo
+    // Data de Início → Data de Encerramento do ano, e datas apontadas como
+    // não-letivas pela geração (recesso de meio de ano, janelas de feriado
+    // excluídas do calendário) NUNCA voltam a ser letivas só porque existe
+    // uma linha de aula (mesmo cancelada) naquela data.
+    const letivoDateSet = new Set(
+      (res.allEntries ?? []).filter((e) => e.tipo === 'letivo').map((e) => e.date),
+    )
+    const nonLetivoEntryMap = new Map(
+      (res.allEntries ?? []).filter((e) => e.tipo !== 'letivo').map((e) => [e.date, e] as const),
+    )
+
     // 1. Processa todas as aulas letivas
     for (const l of updatedLessons) {
       const lDate = l.date ? l.date.split('T')[0] : ''
+      // Aula fora do intervalo gerado ou sobre uma exclusão: o passo 2 e o
+      // passo 2.5 cuidam dessas datas — aqui nada as reativa como letivas.
+      if (!lDate || !letivoDateSet.has(lDate)) continue
       // Casa primeiro pela DATA (linha do sábado correspondente) e só depois
       // pelo lesson_id — evita "mover" linhas por links obsoletos.
       const matchedSab =
@@ -700,6 +718,39 @@ export default function YearHolidaysPanel({
       }
     }
 
+    // 2.5 Normaliza linhas 'letivo' cuja data ficou FORA do intervalo gerado
+    // (antes do início ou depois do encerramento) — não podem constar como
+    // letivas (regra 1). Ex.: aulas canceladas de dezembro/2027 com "Recesso de
+    // Fim de Ano". Se existe janela de feriado na data (ex.: 20/11/2027, Zumbi e
+    // Consciência Negra), vale o nome/tipo dela (regra 3). A aula vinculada NÃO
+    // é excluída — apenas deixa de marcar a linha como letiva (presenças e
+    // planos permanecem preservados).
+    const janelaByDate = new Map(
+      recessesForSync.map((r) => [toIsoDay(r.date), r] as const).filter(([d]) => !!d),
+    )
+    for (const sab of existingSabados) {
+      if (sab.tipo !== 'letivo') continue
+      const d = sab.data ? sab.data.split('T')[0] : ''
+      if (!d || letivoDateSet.has(d) || nonLetivoEntryMap.has(d)) continue
+      const janela = janelaByDate.get(d)
+      const lesson = sab.lesson_id ? updatedLessons.find((l) => l.id === sab.lesson_id) : undefined
+      // Aula extra ATIVA fora da matriz (criada manualmente): preserva a linha
+      if (!janela && lesson && lesson.status !== 'canceled') continue
+      const patchPayload: Partial<SabadoLetivo> = {}
+      if (janela) {
+        patchPayload.tipo = tipoFromJanelaNome(janela.name)
+        patchPayload.descricao = janela.name
+      } else {
+        patchPayload.tipo = 'recesso'
+      }
+      if (sab.lesson_id) patchPayload.lesson_id = ''
+      try {
+        await schoolYearService.updateSabado(sab.id, patchPayload)
+      } catch (err) {
+        console.warn('Normalização de sábado fora do intervalo ignorada:', err)
+      }
+    }
+
     // 3. Remove sabado_letivo órfãos: linhas de feriado/recesso/evento cuja data
     // voltou a ser sábado letivo (ex.: exclusão da emenda de Tiradentes reabilita
     // 17/04/2027). Sem isso a data aparecia duplicada na lista (letivo + órfão).
@@ -726,7 +777,10 @@ export default function YearHolidaysPanel({
     const sabs = await schoolYearService.getSabados(anoRec.id)
     setSabadosDoAno(sabs)
 
-    const reactivated = reactivatedCountBefore - sabs.filter((s) => s.tipo !== 'letivo').length
+    const reactivated = Math.max(
+      0,
+      reactivatedCountBefore - sabs.filter((s) => s.tipo !== 'letivo').length,
+    )
 
     return { action: res.action, count: res.count, reactivated }
   }
