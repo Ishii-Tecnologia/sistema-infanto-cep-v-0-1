@@ -443,7 +443,7 @@ export async function syncOrRegenerateCalendar(
       }
 
       onProgress?.(`Completando Aula #${sessionNum} (${sDate})...`)
-      const createdLesson = await withRetry(() =>
+      const createdLesson = (await withRetry(() =>
         pb.collection('lessons').create({
           date: `${sDate} 00:00:00.000Z`,
           year: year,
@@ -452,7 +452,7 @@ export async function syncOrRegenerateCalendar(
           thematic_block: themeInfo.block,
           status: 'scheduled',
         }),
-      )
+      )) as unknown as Lesson
       createdLessons.push(createdLesson)
 
       // Cria os planos pedagógicos da aula em paralelo (sem sleeps artificiais)
@@ -494,7 +494,7 @@ export async function syncOrRegenerateCalendar(
     }
 
     onProgress?.(`Criando Aula #${sessionNum} de 30 (${sDate})...`)
-    const createdLesson = await withRetry(() =>
+    const createdLesson = (await withRetry(() =>
       pb.collection('lessons').create({
         date: `${sDate} 00:00:00.000Z`,
         year: year,
@@ -503,7 +503,7 @@ export async function syncOrRegenerateCalendar(
         thematic_block: themeInfo.block,
         status: 'scheduled',
       }),
-    )
+    )) as unknown as Lesson
     createdLessons.push(createdLesson)
 
     // Gera planos pedagógicos padrão para as 4 salas em paralelo (sem sleeps artificiais)

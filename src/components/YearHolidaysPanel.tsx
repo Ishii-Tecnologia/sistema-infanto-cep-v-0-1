@@ -452,24 +452,27 @@ export default function YearHolidaysPanel({
       setSelectedAnoLetivoRecord(anoRec)
 
       // 2. Persiste as janelas de feriado na coleção janela_feriado vinculadas a este ano_letivo
-      // (Com validação de sobreposição no backend)
-      for (const rec of updatedRecesses) {
-        const dStr = rec.date.split('T')[0]
-        const existingJan = janelasDoAno.find((j) => toIsoDay(j.data_inicio) === dStr)
-        if (!existingJan) {
-          try {
-            await schoolYearService.createJanela({
-              ano_letivo_id: anoRec.id,
-              data_inicio: `${dStr} 00:00:00.000Z`,
-              data_fim: `${dStr} 23:59:59.000Z`,
-              nome: rec.name.substring(0, 120),
-              revisado: true,
-            })
-          } catch (err: any) {
-            console.warn('Validação de janela ao salvar:', err?.message)
+      // (Com validação de sobreposição no backend). Criações em paralelo — eram
+      // uma requisição por janela em série, o gargalo quando a lista cresce.
+      await Promise.allSettled(
+        updatedRecesses.map(async (rec) => {
+          const dStr = rec.date.split('T')[0]
+          const existingJan = janelasDoAno.find((j) => toIsoDay(j.data_inicio) === dStr)
+          if (!existingJan) {
+            try {
+              await schoolYearService.createJanela({
+                ano_letivo_id: anoRec.id,
+                data_inicio: `${dStr} 00:00:00.000Z`,
+                data_fim: `${dStr} 23:59:59.000Z`,
+                nome: rec.name.substring(0, 120),
+                revisado: true,
+              })
+            } catch (err: any) {
+              console.warn('Validação de janela ao salvar:', err?.message)
+            }
           }
-        }
-      }
+        }),
+      )
 
       // O ano acabou de ser gravado acima (mesmo payload): pula a reconsulta e
       // o update redundante dentro de saveSchoolYearAndRecesses.

@@ -61,6 +61,7 @@ interface AcademicContextType {
   saveSchoolYearAndRecesses: (
     newYear: SchoolYearConfig,
     newRecesses: RecessSaturday[],
+    opts?: { savedAnoRec?: AnoLetivo | null; skipAnoUpdate?: boolean },
   ) => Promise<void>
   getClassroom: (id: ClassroomId) => ClassroomInfo | undefined
   getClassroomLabel: (id: ClassroomId) => string
@@ -307,10 +308,23 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ),
     ])
 
+    // A recarga da lista de anos roda em paralelo com as escritas de
+    // system_settings (eram duas viagens em série a mais por salvamento).
+    const [, updatedList] = await Promise.all([
+      Promise.all([
+        settingsService.updateSetting('school_year', newYear, 'Ano letivo ativo e datas de corte'),
+        settingsService.updateSetting(
+          `holidays_${newYear.year}`,
+          newRecesses,
+          `Feriados e janelas de recesso para ${newYear.year}`,
+        ),
+      ]),
+      schoolYearService.getAll().catch(() => [] as AnoLetivo[]),
+    ])
+
     setActiveAnoLetivo(anoRecord)
     setSchoolYear(newYear)
     setRecessSaturdays(newRecesses)
-    const updatedList = await schoolYearService.getAll().catch(() => [])
     setAnosLetivos(updatedList)
   }
 
