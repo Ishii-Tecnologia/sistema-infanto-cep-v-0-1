@@ -471,8 +471,15 @@ export default function YearHolidaysPanel({
         }
       }
 
-      await saveSchoolYearAndRecesses(normalizedConfig, updatedRecesses)
-      await reloadSettings()
+      // O ano acabou de ser gravado acima (mesmo payload): pula a reconsulta e
+      // o update redundante dentro de saveSchoolYearAndRecesses.
+      await saveSchoolYearAndRecesses(normalizedConfig, updatedRecesses, {
+        savedAnoRec: anoRec,
+        skipAnoUpdate: true,
+      })
+      // Recarga das configurações roda sem bloquear: saveSchoolYearAndRecesses
+      // já atualizou os estados do contexto (era o await mais caro do salvamento).
+      reloadSettings().catch(() => {})
 
       const [updatedSabs, updatedJans] = await Promise.all([
         schoolYearService.getSabados(anoRec.id),
@@ -480,6 +487,7 @@ export default function YearHolidaysPanel({
       ])
       setSabadosDoAno(updatedSabs)
       setJanelasDoAno(updatedJans)
+      notifyDataChanged()
 
       toast({
         title: 'Ano Letivo e Feriados Salvos!',
@@ -564,23 +572,28 @@ export default function YearHolidaysPanel({
     // e (re)cria aulas faltantes respeitando o índice único idx_lessons_date
     const res = await syncOrRegenerateCalendar(normalizedConfig, recessesForSync)
 
-    // Sincroniza também a coleção sabado_letivo com todas as datas (letivas e não letivas)
-    const updatedLessons = await pb.collection('lessons').getFullList<Lesson>({
-      filter: `year=${targetYear}`,
-      sort: 'session_number',
-    })
+    // Sincroniza também a coleção sabado_letivo com todas as datas (letivas e não letivas).
+    // Reaproveita a lista de aulas já lida pela geração (res.lessons) — era um
+    // refetch completo redundante de lessons por sincronização.
+    const updatedLessons: Lesson[] = res.lessons ?? []
+    const lessonById = new Map(updatedLessons.map((l) => [l.id, l] as const))
 
-    const existingSabados = await schoolYearService.getSabados(anoRec.id)
+    // Cópia de trabalho mutável: cada passo aplica o patch também no objeto
+    // local depois de gravar, então NÃO é preciso reler sabado_letivo entre os
+    // passos (eram 3 refetches completos por sincronização).
+    const workingSabs: SabadoLetivo[] = (await schoolYearService.getSabados(anoRec.id)).map(
+      (s) => ({ ...s }),
+    )
 
     // 0. Limpa links obsoletos: sabado_letivo apontando para uma aula cuja data
     // difere da data do próprio sábado (resíduo de rotações anteriores — ex.:
     // 26/06 → aula de 19/06, 03/07 → aula de 26/06). O Calendário casa por
     // lesson_id antes de data, então o link velho exibia a aula no sábado errado.
-    for (const sab of existingSabados) {
+    for (const sab of workingSabs) {
       const lid = sab.lesson_id
       if (!lid) continue
       const sabDate = sab.data ? sab.data.split('T')[0] : ''
-      const lesson = updatedLessons.find((l) => l.id === lid)
+      const lesson = lessonById.get(lid)
       if (lesson && sabDate && lesson.date && lesson.date.split('T')[0] !== sabDate) {
         try {
           await schoolYearService.updateSabado(sab.id, { lesson_id: '' })
@@ -593,13 +606,13 @@ export default function YearHolidaysPanel({
 
     const sabadosByLessonId = new Map<string, SabadoLetivo>()
     const sabadosByDate = new Map<string, SabadoLetivo>()
-    for (const sab of existingSabados) {
+    for (const sab of workingSabs) {
       if (sab.lesson_id) sabadosByLessonId.set(sab.lesson_id, sab)
       const d = sab.data ? sab.data.split('T')[0] : ''
       if (d) sabadosByDate.set(d, sab)
     }
 
-    const reactivatedCountBefore = existingSabados.filter((s) => s.tipo !== 'letivo').length
+    const reactivatedCountBefore = workingSabs.filter((s) => s.tipo !== 'letivo').length
 
     // Regras 1 e 3 do usuário: a lista de letivos cobre APENAS o intervalo
     // Data de Início → Data de Encerramento do ano, e datas apontadas como
@@ -625,6 +638,7 @@ export default function YearHolidaysPanel({
         (lDate ? sabadosByDate.get(lDate) : undefined) || sabadosByLessonId.get(l.id)
       if (matchedSab) {
         const currentSabDate = matchedSab.data ? matchedSab.data.split('T')[0] : ''
+        const previousLessonLink = matchedSab.lesson_id
         const patchPayload: Partial<SabadoLetivo> = {}
         if (currentSabDate !== lDate) {
           patchPayload.data = `${lDate} 00:00:00.000Z`
@@ -642,6 +656,13 @@ export default function YearHolidaysPanel({
         if (Object.keys(patchPayload).length > 0) {
           try {
             await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+            Object.assign(matchedSab, patchPayload)
+            if (previousLessonLink && patchPayload.lesson_id !== previousLessonLink) {
+              sabadosByLessonId.delete(previousLessonLink)
+            }
+            if (patchPayload.lesson_id) {
+              sabadosByLessonId.set(patchPayload.lesson_id, matchedSab)
+            }
             sabadosByDate.set(lDate, matchedSab)
           } catch (sabErr) {
             console.warn('Atualização de sabado_letivo ignorada:', sabErr)
@@ -697,7 +718,12 @@ export default function YearHolidaysPanel({
           }
           if (Object.keys(patchPayload).length > 0) {
             try {
+              const previousLessonLink = matchedSab.lesson_id
               await schoolYearService.updateSabado(matchedSab.id, patchPayload)
+              Object.assign(matchedSab, patchPayload)
+              if (previousLessonLink && patchPayload.lesson_id === '') {
+                sabadosByLessonId.delete(previousLessonLink)
+              }
             } catch (err) {
               console.warn('Atualização de sábado não-letivo ignorada:', err)
             }
@@ -729,12 +755,12 @@ export default function YearHolidaysPanel({
     const janelaByDate = new Map(
       recessesForSync.map((r) => [toIsoDay(r.date), r] as const).filter(([d]) => !!d),
     )
-    for (const sab of existingSabados) {
+    for (const sab of workingSabs) {
       if (sab.tipo !== 'letivo') continue
       const d = sab.data ? sab.data.split('T')[0] : ''
       if (!d || letivoDateSet.has(d) || nonLetivoEntryMap.has(d)) continue
       const janela = janelaByDate.get(d)
-      const lesson = sab.lesson_id ? updatedLessons.find((l) => l.id === sab.lesson_id) : undefined
+      const lesson = sab.lesson_id ? lessonById.get(sab.lesson_id) : undefined
       // Aula extra ATIVA fora da matriz (criada manualmente): preserva a linha
       if (!janela && lesson && lesson.status !== 'canceled') continue
       const patchPayload: Partial<SabadoLetivo> = {}
@@ -746,7 +772,10 @@ export default function YearHolidaysPanel({
       }
       if (sab.lesson_id) patchPayload.lesson_id = ''
       try {
+        const previousLessonLink = sab.lesson_id
         await schoolYearService.updateSabado(sab.id, patchPayload)
+        Object.assign(sab, patchPayload)
+        if (previousLessonLink) sabadosByLessonId.delete(previousLessonLink)
       } catch (err) {
         console.warn('Normalização de sábado fora do intervalo ignorada:', err)
       }
@@ -762,19 +791,29 @@ export default function YearHolidaysPanel({
     const endIso = normalizedConfig.endDate
       ? toIsoDay(normalizedConfig.endDate)
       : getLastSaturdayOfNovember(targetYear)
-    const sabsPreOutside = await schoolYearService.getSabados(anoRec.id)
-    for (const sab of sabsPreOutside) {
+    for (const sab of [...workingSabs]) {
       const d = sab.data ? toIsoDay(sab.data) : ''
-      if (!d || d < startIso || d > endIso || janelaByDate.has(d)) continue
+      // Remove APENAS o que está FORA do intervalo e sem janela (ex.:
+      // dezembro/2027 com encerramento em 27/11). A condição invertida fazia a
+      // sincronização pular exatamente essas linhas e dezembro nunca saía.
+      if (!d) continue
+      const janela = janelaByDate.get(d)
+      if (d >= startIso && d <= endIso) continue
+      if (janela) continue
       if (sab.lesson_id) {
         try {
           await schoolYearService.updateSabado(sab.id, { lesson_id: '' })
+          if (sab.lesson_id) sabadosByLessonId.delete(sab.lesson_id)
+          sab.lesson_id = ''
         } catch (unErr) {
           console.warn('Desvinculação de aula em sábado fora do intervalo ignorada:', unErr)
         }
       }
       try {
         await schoolYearService.deleteSabado(sab.id)
+        sabadosByDate.delete(d)
+        const idx = workingSabs.indexOf(sab)
+        if (idx >= 0) workingSabs.splice(idx, 1)
         console.log(`Sábado fora do intervalo letivo removido da lista: ${d}`)
       } catch (rmErr) {
         console.warn('Remoção de sabado_letivo fora do intervalo ignorada:', rmErr)
@@ -790,26 +829,29 @@ export default function YearHolidaysPanel({
     const letivoTargetDates = new Set(
       (res.allEntries ?? []).filter((e) => e.tipo === 'letivo').map((e) => e.date),
     )
-    const sabsPreCleanup = await schoolYearService.getSabados(anoRec.id)
-    for (const sab of sabsPreCleanup) {
+    for (const sab of [...workingSabs]) {
       if (sab.tipo === 'letivo') continue
       const d = sab.data ? sab.data.split('T')[0] : ''
       if (d && letivoTargetDates.has(d) && !nonLetivoEntryDates.has(d)) {
         try {
           await schoolYearService.deleteSabado(sab.id)
+          sabadosByDate.delete(d)
+          const idx = workingSabs.indexOf(sab)
+          if (idx >= 0) workingSabs.splice(idx, 1)
         } catch (rmErr) {
           console.warn('Remoção de sabado_letivo órfão ignorada:', rmErr)
         }
       }
     }
 
-    // Refetch sabados
-    const sabs = await schoolYearService.getSabados(anoRec.id)
-    setSabadosDoAno(sabs)
+    // Sem refetch final de sabado_letivo: workingSabs é a cópia de trabalho que
+    // acompanhou todas as escritas — é exatamente o estado pós-sincronização
+    // (o Calendário (pai) refaz a própria carga via onDataChanged).
+    setSabadosDoAno(workingSabs)
 
     const reactivated = Math.max(
       0,
-      reactivatedCountBefore - sabs.filter((s) => s.tipo !== 'letivo').length,
+      reactivatedCountBefore - workingSabs.filter((s) => s.tipo !== 'letivo').length,
     )
 
     return { action: res.action, count: res.count, reactivated }
@@ -835,10 +877,15 @@ export default function YearHolidaysPanel({
       }
       setYearForm(normalizedConfig)
 
-      // Primeiro salva as configurações no banco
-      await saveSchoolYearAndRecesses(normalizedConfig, recessList)
+      // Primeiro salva as configurações no banco (resolveAnoRec evita a
+      // reconsulta do ano que performCalendarSync faria logo em seguida)
+      const anoRec = await resolveAnoRec(targetYear, normalizedConfig.startDate)
+      await saveSchoolYearAndRecesses(normalizedConfig, recessList, { savedAnoRec: anoRec })
 
       const syncRes = await performCalendarSync(recessList)
+      // Recarrega a lista de sábados do Calendário (pai) — sem isto a lista
+      // exibida continuava mostrando o estado anterior à sincronização.
+      notifyDataChanged()
 
       const syncDescription =
         syncRes.action === 'updated_dates'

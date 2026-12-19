@@ -260,9 +260,13 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const saveSchoolYearAndRecesses = async (
     newYear: SchoolYearConfig,
     newRecesses: RecessSaturday[],
+    opts?: { savedAnoRec?: AnoLetivo | null; skipAnoUpdate?: boolean },
   ) => {
-    // 1. Atualiza na coleção ano_letivo (fonte de verdade)
-    let anoRecord = await schoolYearService.getByAno(newYear.year)
+    // 1. Atualiza na coleção ano_letivo (fonte de verdade).
+    // O painel de feriados pode passar o registro ACABAMENTO gravado por ele
+    // (savedAnoRec) e pedir para pular o update redundante (skipAnoUpdate) —
+    // evita reconsulta + segunda escrita do mesmo payload.
+    let anoRecord = opts?.savedAnoRec ?? (await schoolYearService.getByAno(newYear.year))
     const cleanStartDate = newYear.startDate ? newYear.startDate.split('T')[0].split(' ')[0] : ''
     const cleanEndDate = newYear.endDate ? newYear.endDate.split('T')[0].split(' ')[0] : ''
     const cleanAgeBase = newYear.ageBaseDate
@@ -287,9 +291,9 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       // Festa de Natal (system_settings.festa_natal_date, editada em Configurações).
     }
 
-    if (anoRecord) {
+    if (anoRecord && !opts?.skipAnoUpdate) {
       anoRecord = await schoolYearService.update(anoRecord.id, payload)
-    } else {
+    } else if (!anoRecord) {
       anoRecord = await schoolYearService.create(payload)
     }
 

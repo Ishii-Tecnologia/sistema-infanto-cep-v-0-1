@@ -346,12 +346,18 @@ export async function syncOrRegenerateCalendar(
   const saturdays = allSaturdayEntries.filter((e) => e.tipo === 'letivo').map((e) => e.date)
 
   // 1. Busca todas as aulas já cadastradas para o ano
-  let existingLessons = await withRetry(() =>
-    pb.collection('lessons').getFullList<Lesson>({
-      filter: `year=${year}`,
-      sort: 'session_number',
-    }),
-  )
+  let existingLessons: Lesson[] = []
+  try {
+    existingLessons = await withRetry(() =>
+      pb.collection('lessons').getFullList<Lesson>({
+        filter: `year=${year}`,
+        sort: 'session_number',
+      }),
+    )
+  } catch (err) {
+    // Campo year pode não existir em bases antigas — segue para o fallback por data.
+    console.warn('Busca de aulas por year falhou, tentando fallback por data:', err)
+  }
 
   // Fallback de compatibilidade: se não encontrou pelo campo year (ex: ano alterado recentemente no formulário),
   // busca por aulas que já pertençam ao ano da data de início (pelo prefixo da data)
@@ -417,38 +423,43 @@ export async function syncOrRegenerateCalendar(
       await applySaturdayDateRotation(updatesToMake, existingLessons, saturdays, year, onProgress)
     }
 
+    const createdLessons: Lesson[] = []
+
     // Passo 2: Se o ano tinha menos de 30 aulas (ex: matriz incompleta),
     // completa as sessões faltantes preservando as que já existem.
     const completedSessionNumbers = new Set(existingBySession.keys())
-    let createdMissingCount = 0
-
+    const missing: Array<{ sessionNum: number; sDate: string }> = []
     for (let i = 0; i < saturdays.length; i++) {
       const sessionNum = i + 1
       if (!completedSessionNumbers.has(sessionNum)) {
-        createdMissingCount++
-        const sDate = saturdays[i]
-        const themeInfo = DEFAULT_THEMES_30[i] || {
-          block: 'Pedagógico Geral',
-          theme: `Encontro Temático #${sessionNum}`,
-        }
+        missing.push({ sessionNum, sDate: saturdays[i] })
+      }
+    }
 
-        onProgress?.(`Completando Aula #${sessionNum} (${sDate})...`)
-        const createdLesson = await withRetry(() =>
-          pb.collection('lessons').create({
-            date: `${sDate} 00:00:00.000Z`,
-            year: year,
-            session_number: sessionNum,
-            central_theme: themeInfo.theme,
-            thematic_block: themeInfo.block,
-            status: 'scheduled',
-          }),
-        )
-        await sleep(100)
+    for (const { sessionNum, sDate } of missing) {
+      const themeInfo = DEFAULT_THEMES_30[sessionNum - 1] || {
+        block: 'Pedagógico Geral',
+        theme: `Encontro Temático #${sessionNum}`,
+      }
 
-        // Cria planos pedagógicos para a aula que faltava
-        const plans = createDefaultPlans(themeInfo.theme)
-        for (const p of plans) {
-          await withRetry(() =>
+      onProgress?.(`Completando Aula #${sessionNum} (${sDate})...`)
+      const createdLesson = await withRetry(() =>
+        pb.collection('lessons').create({
+          date: `${sDate} 00:00:00.000Z`,
+          year: year,
+          session_number: sessionNum,
+          central_theme: themeInfo.theme,
+          thematic_block: themeInfo.block,
+          status: 'scheduled',
+        }),
+      )
+      createdLessons.push(createdLesson)
+
+      // Cria os planos pedagógicos da aula em paralelo (sem sleeps artificiais)
+      const plans = createDefaultPlans(themeInfo.theme)
+      await Promise.all(
+        plans.map((p) =>
+          withRetry(() =>
             pb.collection('lesson_plans').create({
               lesson_id: createdLesson.id,
               classroom: p.classroom,
@@ -457,22 +468,23 @@ export async function syncOrRegenerateCalendar(
               approach: p.approach,
               materials: p.materials,
             }),
-          )
-          await sleep(80)
-        }
-      }
+          ),
+        ),
+      )
     }
 
-    const totalCount = existingLessons.length + createdMissingCount
+    const totalCount = existingLessons.length + createdLessons.length
     return {
       count: totalCount,
-      action: createdMissingCount > 0 ? 'completed_matrix' : 'updated_dates',
+      action: createdLessons.length > 0 ? 'completed_matrix' : 'updated_dates',
       allEntries: allSaturdayEntries,
+      lessons: [...existingLessons, ...createdLessons],
     }
   }
 
   // Caso B: Se não houver nenhuma aula para este ano, cria as aulas necessárias com planos pedagógicos
   onProgress?.(`Criando matriz de ${saturdays.length} sábados letivos para o ano ${year}...`)
+  const createdLessons: Lesson[] = []
   for (let i = 0; i < saturdays.length; i++) {
     const sessionNum = i + 1
     const sDate = saturdays[i]
@@ -492,26 +504,32 @@ export async function syncOrRegenerateCalendar(
         status: 'scheduled',
       }),
     )
-    await sleep(100)
+    createdLessons.push(createdLesson)
 
-    // Gera planos pedagógicos padrão para as 4 salas
+    // Gera planos pedagógicos padrão para as 4 salas em paralelo (sem sleeps artificiais)
     const initialPlans = createDefaultPlans(themeInfo.theme)
-    for (const p of initialPlans) {
-      await withRetry(() =>
-        pb.collection('lesson_plans').create({
-          lesson_id: createdLesson.id,
-          classroom: p.classroom,
-          title: p.title,
-          objective: p.objective,
-          approach: p.approach,
-          materials: p.materials,
-        }),
-      )
-      await sleep(80)
-    }
+    await Promise.all(
+      initialPlans.map((p) =>
+        withRetry(() =>
+          pb.collection('lesson_plans').create({
+            lesson_id: createdLesson.id,
+            classroom: p.classroom,
+            title: p.title,
+            objective: p.objective,
+            approach: p.approach,
+            materials: p.materials,
+          }),
+        ),
+      ),
+    )
   }
 
-  return { count: saturdays.length, action: 'created_new', allEntries: allSaturdayEntries }
+  return {
+    count: saturdays.length,
+    action: 'created_new',
+    allEntries: allSaturdayEntries,
+    lessons: createdLessons,
+  }
 }
 
 function createDefaultPlans(theme: string) {

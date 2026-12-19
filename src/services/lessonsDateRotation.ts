@@ -118,7 +118,6 @@ export async function applySaturdayDateRotation(
           date: tempDate,
         }),
       )
-      await sleep(60)
     }
   }
 
@@ -140,7 +139,6 @@ export async function applySaturdayDateRotation(
         session_number: item.sessionNum,
       }),
     )
-    await sleep(80)
   }
 
   // Fase 3: devolve os bloqueadores a uma data livre
@@ -173,6 +171,5 @@ export async function applySaturdayDateRotation(
       }),
     )
     takenDates.add(finalDate)
-    await sleep(60)
   }
 }
