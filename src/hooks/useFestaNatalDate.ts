@@ -123,7 +123,7 @@ export function useFestaNatalDate() {
         .catch(() => {
           /* mantém valores anteriores */
         })
-        .finally(() {
+        .finally(() => {
           if (active) setLoading(false)
         })
     }
