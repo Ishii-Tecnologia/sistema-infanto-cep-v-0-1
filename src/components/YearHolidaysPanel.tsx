@@ -42,6 +42,7 @@ import { DatePickerBR } from '@/components/DatePickerBR'
 import pb from '@/lib/pocketbase/client'
 import { isAuthExpiredError, getFriendlySyncErrorMessage } from '@/lib/pocketbase/errors'
 import { groupJanelas, nextDay, toIsoDay, JanelaGroup } from '@/services/janelaGrouping'
+import { getLastSaturdayOfNovember } from '@/services/calendarGenerator'
 
 /**
  * Deriva o tipo de sabado_letivo a partir do nome da janela de feriado
@@ -748,6 +749,35 @@ export default function YearHolidaysPanel({
         await schoolYearService.updateSabado(sab.id, patchPayload)
       } catch (err) {
         console.warn('Normalização de sábado fora do intervalo ignorada:', err)
+      }
+    }
+
+    // 2.7 Remove sábados cuja data está FORA do intervalo Início → Encerramento
+    // e não pertence a nenhuma janela de feriado (ex.: "Recesso de Fim de Ano
+    // (Dezembro)" da migração 0052 ou recriados por replicação/fluxos antigos).
+    // A lista do Calendário NÃO deve exibi-los em absoluto — a data não é
+    // letiva nem consta como recesso visível. A aula vinculada NÃO é excluída:
+    // apenas deixa de apontar para a linha (presenças e planos preservados).
+    const startIso = toIsoDay(normalizedConfig.startDate)
+    const endIso = normalizedConfig.endDate
+      ? toIsoDay(normalizedConfig.endDate)
+      : getLastSaturdayOfNovember(targetYear)
+    const sabsPreOutside = await schoolYearService.getSabados(anoRec.id)
+    for (const sab of sabsPreOutside) {
+      const d = sab.data ? toIsoDay(sab.data) : ''
+      if (!d || d < startIso || d > endIso || janelaByDate.has(d)) continue
+      if (sab.lesson_id) {
+        try {
+          await schoolYearService.updateSabado(sab.id, { lesson_id: '' })
+        } catch (unErr) {
+          console.warn('Desvinculação de aula em sábado fora do intervalo ignorada:', unErr)
+        }
+      }
+      try {
+        await schoolYearService.deleteSabado(sab.id)
+        console.log(`Sábado fora do intervalo letivo removido da lista: ${d}`)
+      } catch (rmErr) {
+        console.warn('Remoção de sabado_letivo fora do intervalo ignorada:', rmErr)
       }
     }
 

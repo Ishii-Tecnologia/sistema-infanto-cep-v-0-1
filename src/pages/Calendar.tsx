@@ -44,6 +44,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import YearHolidaysPanel from '@/components/YearHolidaysPanel'
 import { FestaNatalSaturdayCard } from '@/components/calendar/FestaNatalSaturdayCard'
+import { toIsoDateOnly } from '@/services/calendarGenerator'
 
 export default function CalendarPage() {
   const { toast } = useToast()
@@ -127,7 +128,46 @@ export default function CalendarPage() {
 
       let sabs: SabadoLetivo[] = []
       if (anoRec) {
-        sabs = await schoolYearService.getSabados(anoRec.id)
+        const allSabs = await schoolYearService.getSabados(anoRec.id)
+        // Defesa extra: a lista do Calendário NÃO exibe sábados fora do
+        // intervalo Início → Encerramento do ano letivo (ex.: dezembro/2027,
+        // fora desde a sincronização excluir essas linhas), a menos que a data
+        // pertença a uma janela de feriado configurada para o ano.
+        const startIso = anoRec.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : ''
+        const endIso = anoRec.data_fim
+          ? toIsoDateOnly(anoRec.data_fim)
+          : lastSaturdayOfNovemberFallback(anoRec.ano)
+        if (startIso && endIso) {
+          const janelas = await schoolYearService.getJanelas(anoRec.id).catch(() => [])
+          const janelaDates = new Set(
+            janelas.flatMap((j) => {
+              const ini = j.data_inicio ? toIsoDateOnly(j.data_inicio) : ''
+              const fim = j.data_fim ? toIsoDateOnly(j.data_fim) : ''
+              const dates: string[] = []
+              if (ini && fim) {
+                let cur = ini
+                while (cur <= fim && dates.length < 400) {
+                  dates.push(cur)
+                  cur = nextIsoDay(cur)
+                }
+              } else if (ini) {
+                dates.push(ini)
+              }
+              return dates
+            }),
+          )
+          sabs = allSabs.filter((s) => {
+            const d = s.data ? toIsoDateOnly(s.data) : ''
+            if (!d) return true
+            // Mantém: dentro do intervalo letivo (letivos E janelas de
+            // recesso/feriado internas, ex. julho) OU fora do intervalo mas
+            // coberto por janela configurada. Fora do intervalo sem janela
+            // (ex. dezembro/2027) NÃO aparece em absoluto.
+            return (d >= startIso && d <= endIso) || janelaDates.has(d)
+          })
+        } else {
+          sabs = allSabs
+        }
       }
       setSabadosLetivos(sabs)
 
@@ -161,6 +201,27 @@ export default function CalendarPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  /**
+   * Sábado seguinte (helper local do filtro de defesa do Calendário).
+   */
+  const nextIsoDay = (isoDate: string): string => {
+    const dt = new Date(`${isoDate}T12:00:00Z`)
+    dt.setUTCDate(dt.getUTCDate() + 1)
+    return dt.toISOString().split('T')[0]
+  }
+
+  /**
+   * Fallback do limite da lista quando o ano letivo não tem Data de
+   * Encerramento: último sábado de novembro (mesma regra do gerador).
+   */
+  const lastSaturdayOfNovemberFallback = (year: number): string => {
+    const lastNovDay = new Date(Date.UTC(year, 11, 0, 12, 0, 0))
+    while (lastNovDay.getUTCDay() !== 6) {
+      lastNovDay.setUTCDate(lastNovDay.getUTCDate() - 1)
+    }
+    return lastNovDay.toISOString().split('T')[0]
   }
 
   const handleStartEditTema = (
