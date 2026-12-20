@@ -570,13 +570,24 @@ export default function YearHolidaysPanel({
       janelasFetchOk = false
       console.warn('Leitura de janelas de feriado falhou; usando lista local:', jErr)
     }
+    // toIsoDay e NÃO split('T')[0]: a API do PocketBase devolve as datas com
+    // ESPAÇO ("2027-07-03 00:00:00.000Z") — split('T') não cortava nada, as
+    // chaves ficavam "sujas" e nunca casavam com as datas limpas (YYYY-MM-DD)
+    // do gerador e das janelas. Era a CAUSA do re-mark de julho/2027 como
+    // letivo (passo 3) e de 20/11 e 27/11/2027 não converterem para recesso.
     const janelaRecesses: RecessSaturday[] = janelasAtivas
       .map((j) => ({
-        date: j.data_inicio ? j.data_inicio.split('T')[0] : '',
+        date: toIsoDay(j.data_inicio),
         name: j.nome || 'Feriado / Recesso',
       }))
       .filter((r) => r.date)
     const recessesForSync = janelasFetchOk ? janelaRecesses : recesses
+
+    // Mapa janela-ativa por data (YYYY-MM-DD limpo) — construído UMA vez antes
+    // de todos os passos (1, 2, 2.5, 3 e 3.5 consultam o mesmo mapa).
+    const janelaByDate = new Map(
+      recessesForSync.map((r) => [toIsoDay(r.date), r] as const).filter(([d]) => !!d),
+    )
 
     // Sincroniza o calendário de aulas (lessons) — aplica a rotação de datas
     // e (re)cria aulas faltantes respeitando o índice único idx_lessons_date
@@ -602,9 +613,9 @@ export default function YearHolidaysPanel({
     for (const sab of workingSabs) {
       const lid = sab.lesson_id
       if (!lid) continue
-      const sabDate = sab.data ? sab.data.split('T')[0] : ''
+      const sabDate = toIsoDay(sab.data)
       const lesson = lessonById.get(lid)
-      if (lesson && sabDate && lesson.date && lesson.date.split('T')[0] !== sabDate) {
+      if (lesson && sabDate && lesson.date && toIsoDay(lesson.date) !== sabDate) {
         try {
           await schoolYearService.updateSabado(sab.id, { lesson_id: '' })
           sab.lesson_id = ''
@@ -618,7 +629,7 @@ export default function YearHolidaysPanel({
     const sabadosByDate = new Map<string, SabadoLetivo>()
     for (const sab of workingSabs) {
       if (sab.lesson_id) sabadosByLessonId.set(sab.lesson_id, sab)
-      const d = sab.data ? sab.data.split('T')[0] : ''
+      const d = toIsoDay(sab.data)
       if (d) sabadosByDate.set(d, sab)
     }
 
@@ -638,16 +649,20 @@ export default function YearHolidaysPanel({
 
     // 1. Processa todas as aulas letivas
     for (const l of updatedLessons) {
-      const lDate = l.date ? l.date.split('T')[0] : ''
+      const lDate = toIsoDay(l.date)
       // Aula fora do intervalo gerado ou sobre uma exclusão: o passo 2 e o
       // passo 2.5 cuidam dessas datas — aqui nada as reativa como letivas.
       if (!lDate || !letivoDateSet.has(lDate)) continue
+      // Janela ativa cobre a data: a linha permanece no tipo da janela — NUNCA
+      // re-marcar como letiva, nunca criar linha letiva e nunca vincular aula
+      // aqui (regra 3; causa do re-mark de julho/2027 e de 20/11 e 27/11/2027).
+      if (janelaByDate.has(lDate)) continue
       // Casa primeiro pela DATA (linha do sábado correspondente) e só depois
       // pelo lesson_id — evita "mover" linhas por links obsoletos.
       const matchedSab =
         (lDate ? sabadosByDate.get(lDate) : undefined) || sabadosByLessonId.get(l.id)
       if (matchedSab) {
-        const currentSabDate = matchedSab.data ? matchedSab.data.split('T')[0] : ''
+        const currentSabDate = toIsoDay(matchedSab.data)
         const previousLessonLink = matchedSab.lesson_id
         const patchPayload: Partial<SabadoLetivo> = {}
         if (currentSabDate !== lDate) {
@@ -785,12 +800,9 @@ export default function YearHolidaysPanel({
     // Consciência Negra), vale o nome/tipo dela (regra 3). A aula vinculada NÃO
     // é excluída — apenas deixa de marcar a linha como letiva (presenças e
     // planos permanecem preservados).
-    const janelaByDate = new Map(
-      recessesForSync.map((r) => [toIsoDay(r.date), r] as const).filter(([d]) => !!d),
-    )
     for (const sab of workingSabs) {
       if (sab.tipo !== 'letivo') continue
-      const d = sab.data ? sab.data.split('T')[0] : ''
+      const d = sab.data ? toIsoDay(sab.data) : ''
       if (!d || letivoDateSet.has(d) || nonLetivoEntryMap.has(d)) continue
       const janela = janelaByDate.get(d)
       const lesson = sab.lesson_id ? lessonById.get(sab.lesson_id) : undefined
@@ -867,12 +879,12 @@ export default function YearHolidaysPanel({
     // removidos como antes.
     for (const sab of [...workingSabs]) {
       if (sab.tipo === 'letivo') continue
-      const d = sab.data ? sab.data.split('T')[0] : ''
+      const d = toIsoDay(sab.data)
       if (!d) continue
       if (janelaByDate.has(d)) continue // janela ativa cobre a data
       if (d < startIso || d > endIso) continue // fora do intervalo: passo 2.7 cuida
       const letivoRowOnDate = workingSabs.find(
-        (o) => o.id !== sab.id && o.tipo === 'letivo' && (o.data || '').split('T')[0] === d,
+        (o) => o.id !== sab.id && o.tipo === 'letivo' && toIsoDay(o.data) === d,
       )
       if (letivoRowOnDate) {
         try {
@@ -888,7 +900,7 @@ export default function YearHolidaysPanel({
         // também registros sem aula vinculada (16/10/2027).
         let lesson = sab.lesson_id ? lessonById.get(sab.lesson_id) : undefined
         if (!lesson) {
-          lesson = updatedLessons.find((l) => l.date && l.date.split('T')[0] === d)
+          lesson = updatedLessons.find((l) => l.date && toIsoDay(l.date) === d)
         }
         const patchPayload: Partial<SabadoLetivo> = { tipo: 'letivo' }
         if (lesson && sab.lesson_id !== lesson.id) patchPayload.lesson_id = lesson.id
@@ -922,6 +934,31 @@ export default function YearHolidaysPanel({
         } catch (raErr) {
           console.warn('Reativação de sabado_letivo órfão ignorada:', raErr)
         }
+      }
+    }
+
+    // 3.5 GARANTIA FINAL — nenhuma linha coberta por janela ativa termina a
+    // sincronização como 'letivo', venha de onde vier o estado anterior (foi
+    // exatamente isso que re-marcou julho/2027 como letivo). Converte o
+    // tipo/descrição para os da janela e apenas DESVINCULA a aula (nunca
+    // exclui — presenças e planos permanecem preservados).
+    for (const sab of workingSabs) {
+      if (sab.tipo !== 'letivo') continue
+      const d = toIsoDay(sab.data)
+      const janela = d ? janelaByDate.get(d) : undefined
+      if (!janela) continue
+      const patchPayload: Partial<SabadoLetivo> = {
+        tipo: tipoFromJanelaNome(janela.name),
+        descricao: janela.name,
+      }
+      if (sab.lesson_id) patchPayload.lesson_id = ''
+      try {
+        const previousLessonLink = sab.lesson_id
+        await withRetry(() => schoolYearService.updateSabado(sab.id, patchPayload))
+        Object.assign(sab, patchPayload)
+        if (previousLessonLink) sabadosByLessonId.delete(previousLessonLink)
+      } catch (jErr) {
+        console.warn('Conversão de sábado coberto por janela ignorada:', jErr)
       }
     }
 
