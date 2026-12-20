@@ -41,7 +41,13 @@ import { AnoLetivo, SabadoLetivo, JanelaFeriado, Lesson } from '@/types'
 import { DatePickerBR } from '@/components/DatePickerBR'
 import pb from '@/lib/pocketbase/client'
 import { isAuthExpiredError, getFriendlySyncErrorMessage } from '@/lib/pocketbase/errors'
-import { groupJanelas, nextDay, toIsoDay, JanelaGroup } from '@/services/janelaGrouping'
+import {
+  groupJanelas,
+  nextDay,
+  toIsoDay,
+  JanelaGroup,
+  eachDayInclusive,
+} from '@/services/janelaGrouping'
 import { getLastSaturdayOfNovember } from '@/services/calendarGenerator'
 import { withRetry } from '@/services/lessonsDateRotation'
 
@@ -575,19 +581,51 @@ export default function YearHolidaysPanel({
     // chaves ficavam "sujas" e nunca casavam com as datas limpas (YYYY-MM-DD)
     // do gerador e das janelas. Era a CAUSA do re-mark de julho/2027 como
     // letivo (passo 3) e de 20/11 e 27/11/2027 não converterem para recesso.
-    const janelaRecesses: RecessSaturday[] = janelasAtivas
+    //
+    // janelaAtivaEm(d) testa o INTERVALO [data_inicio, data_fim] de cada janela
+    // e NÃO só a data_inicio — antes uma janela que começasse antes do primeiro
+    // sábado da faixa (ex.: início na sexta) deixava os sábados seguintes sem
+    // cobertura, e os passos 2.5/3 podiam re-marcá-los como letivos depois da
+    // geração (passo 1), que também considera data_fim.
+    const toIsoJanelaDay = (v: string | undefined): string => {
+      if (!v) return ''
+      const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/)
+      return m ? `${m[1]}-${m[2]}-${m[3]}` : toIsoDay(v)
+    }
+    const janelasNorm: Array<{ ini: string; fim: string; name: string }> = janelasAtivas
       .map((j) => ({
-        date: toIsoDay(j.data_inicio),
+        ini: toIsoJanelaDay(j.data_inicio),
+        fim: toIsoJanelaDay(j.data_fim) || toIsoJanelaDay(j.data_inicio),
         name: j.nome || 'Feriado / Recesso',
       }))
-      .filter((r) => r.date)
-    const recessesForSync = janelasFetchOk ? janelaRecesses : recesses
+      .filter((j) => !!j.ini)
+    const janelaAtivaEm = (d: string) =>
+      janelasNorm.find((j) => d >= j.ini && d <= j.fim) || undefined
+
+    // Expande cada janela sobre TODOS os dias do seu intervalo (eachDayInclusive,
+    // com limite de segurança embutido) — o passo 1 (geração) e o 3.5 (garantia
+    // final) passam a ver exatamente o mesmo conjunto de datas cobertas.
+    const janelaByDate = new Map<string, RecessSaturday>()
+    for (const j of janelasNorm) {
+      for (const d of eachDayInclusive(j.ini, j.fim)) {
+        if (!janelaByDate.has(d)) janelaByDate.set(d, { date: d, name: j.name })
+      }
+    }
+    // Fallback local (leitura do banco falhou): cada recess da lista cobre o
+    // próprio dia — comportamento anterior.
+    if (!janelasFetchOk) {
+      for (const r of recesses) {
+        const d = toIsoJanelaDay(r.date)
+        if (d && !janelaByDate.has(d)) janelaByDate.set(d, r)
+      }
+    }
+
+    const recessesForSync: RecessSaturday[] = janelasFetchOk
+      ? janelasNorm.map((j) => ({ date: j.ini, name: j.name }))
+      : recesses
 
     // Mapa janela-ativa por data (YYYY-MM-DD limpo) — construído UMA vez antes
     // de todos os passos (1, 2, 2.5, 3 e 3.5 consultam o mesmo mapa).
-    const janelaByDate = new Map(
-      recessesForSync.map((r) => [toIsoDay(r.date), r] as const).filter(([d]) => !!d),
-    )
 
     // Sincroniza o calendário de aulas (lessons) — aplica a rotação de datas
     // e (re)cria aulas faltantes respeitando o índice único idx_lessons_date
