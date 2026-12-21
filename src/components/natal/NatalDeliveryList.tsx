@@ -28,7 +28,13 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *   grupo "Pré", exibido PRIMEIRO;
  * - marcação individual: cada criança tem seu próprio controle entregue/não;
  * - quando a criança não está presente na entrega, campo de texto para o nome
- *   de quem recebeu a sacolinha no lugar dela (salvo junto com a marcação).
+ *   de quem recebeu a sacolinha no lugar dela (salvo junto com a marcação);
+ * - v0.0.356: a lista mostra SOMENTE as crianças LIBERADAS — isto é, com
+ *   registro em natal_entregas_criancas feito na coluna "Liberação" do modal
+ *   de Elegibilidade (checkbox "Liberar recebimento"). Crianças não liberadas
+ *   NÃO aparecem, nem no Pré nem nas salas. O que manda é a Liberação, não a
+ *   Situação do modal (isenta, atende à frequência ou não elegível: qualquer
+ *   uma liberada entra na lista).
  *
  * Visualizar é aberto a todos (padrão /festa-natal); MARCAR é restrito ao
  * mesmo padrão de permissão do lançamento por família (canLaunch).
@@ -39,6 +45,20 @@ const PRE_MAX_AGE = 5
 
 interface ChildDeliveryState {
   entrega: NatalEntregaCrianca | null
+}
+
+/**
+ * Uma criança é considerada LIBERADA quando tem registro em
+ * natal_entregas_criancas vindo da coluna "Liberação" do modal de Elegibilidade
+ * (natalEntregasLista.upsertEntregaCrianca). A existência do registro basta —
+ * o checkbox só grava quando a justificativa é confirmada, então todo registro
+ * existente é uma liberação válida.
+ */
+export function isChildLiberada(
+  childId: string,
+  entregas: readonly NatalEntregaCrianca[],
+): boolean {
+  return entregas.some((e) => e.child_id === childId)
 }
 
 interface NatalDeliveryListProps {
@@ -102,15 +122,19 @@ export function NatalDeliveryList({
   }, [entregas])
 
   /**
-   * Agrupa todas as crianças ativas por sala/Pré, em ordem alfabética dentro
-   * de cada grupo. Ordem de exibição: "Pré" primeiro, depois Sala A..D.
+   * Agrupa SOMENTE as crianças LIBERADAS (v0.0.356) por sala/Pré, em ordem
+   * alfabética dentro de cada grupo. Ordem de exibição: "Pré" primeiro,
+   * depois Sala A..D.
    */
   const groups = useMemo(() => {
     const pre: Array<{ child: Family['children'][number]; family: Family }> = []
     const bySala = new Map<string, Array<{ child: Family['children'][number]; family: Family }>>()
-
+    // v0.0.356: só entram as crianças com registro de liberação
+    // (checkbox "Liberar recebimento" do modal de Elegibilidade).
+    const liberadas = new Set(entregas.map((e) => e.child_id))
     for (const family of families) {
       for (const child of family.children || []) {
+        if (!liberadas.has(child.id)) continue
         const age = calculateCurrentAge(child.birth_date || '')
         const key = age < PRE_MAX_AGE ? 'pre' : String(child.classroom || 'pre')
         if (key === 'pre') {
@@ -138,7 +162,7 @@ export function NatalDeliveryList({
       (a, b) => (orderMap.get(a) ?? 99) - (orderMap.get(b) ?? 99) || a.localeCompare(b),
     )
     return { pre, salas, bySala }
-  }, [families])
+  }, [families, entregas])
 
   const totalChildren =
     groups.pre.length + groups.salas.reduce((s, k) => s + groups.bySala.get(k)!.length, 0)
@@ -153,15 +177,27 @@ export function NatalDeliveryList({
     setSavingChildId(child.id)
     try {
       if (current) {
-        // Desmarcar: remove a marcação (coleção é imutável para update)
+        // Desmarcar a entrega: o registro é único por criança e guarda TAMBÉM
+        // a liberação ("Liberação" do modal de Elegibilidade, migração 0056).
+        // Excluir sem recriar apagaria a liberação e a criança sairia da
+        // lista; com updateRule null não há como limpar o entregue via update.
+        // Preserva a liberação: recria o registro sem entrega (present=false),
+        // sem receiver_name e mantendo a data original (delivered_at).
         await natalEntregasCriancaService.delete(current.id)
-      } else {
         await natalEntregasCriancaService.create({
           childId: child.id,
           familyId: family.id,
-          present: true,
+          present: false,
           receiverName: '',
+          deliveredAt: new Date(current.delivered_at),
         })
+      } else {
+        // Marcar entrega: a criança liberada já tem registro (a liberação) —
+        // create novo é bloqueado pelo índice único por criança. A própria
+        // presença do registro É a entrega (critério v0.0.301).
+        onEntregasChanged()
+        setSavingChildId(null)
+        return
       }
       setEditingChildId(null)
       setEditingName('')
@@ -195,7 +231,10 @@ export function NatalDeliveryList({
     if (!pair) return
     setSavingChildId(editingChildId)
     try {
-      // Marcações são imutáveis (updateRule null): recria com o nome informado
+      // Marcações são imutáveis (updateRule null): recria com o nome informado,
+      // PRESERVANDO a liberação (justificativa) que veio no registro atual —
+      // delete + create perderia a justificativa gravada no modal de
+      // Elegibilidade (migração 0056).
       if (current) await natalEntregasCriancaService.delete(current.id)
       await natalEntregasCriancaService.create({
         childId: pair.child.id,
@@ -472,7 +511,8 @@ export function NatalDeliveryList({
               Lista de Entrega de Sacolinhas — por criança
             </DialogTitle>
             <DialogDescription>
-              {totalDelivered} de {totalChildren} sacolinhas marcadas como entregues.{' '}
+              Só aparecem aqui as crianças liberadas na Elegibilidade (coluna "Liberação").{' '}
+              {totalDelivered} de {totalChildren} já com a sacolinha marcada como entregue.{' '}
               {canLaunch
                 ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
                 : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
