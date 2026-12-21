@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Eye, Phone, Trash2, Percent, Sparkles } from 'lucide-react'
+import {
+  Check,
+  Eye,
+  Phone,
+  Trash2,
+  Percent,
+  Sparkles,
+  CalendarDays,
+  CalendarCheck,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import {
   Dialog,
   DialogContent,
@@ -21,6 +31,7 @@ import { ImageLightbox } from '@/components/ImageLightbox'
 import { isChildEligible, isChildAgeExempt } from '@/services/natalEligibility'
 import { ageLabelFromBirthDate } from '@/services/natalAge'
 import { useAcademic } from '@/contexts/AcademicContext'
+import { schoolYearService } from '@/services/schoolYear'
 import { useNatalPct } from '@/contexts/NatalPctContext'
 import {
   NatalEntregaCrianca,
@@ -51,6 +62,33 @@ interface NatalFamilyDialogProps {
   entregaFamilyIds?: ReadonlySet<string>
   /** false => ficha em modo somente visualização (sem lançar/excluir). */
   canLaunch?: boolean
+}
+
+/** Dia "YYYY-MM-DD" de uma data do PocketBase ("2027-03-06 00:00:00.000Z" etc.). */
+function isoDay(value: string | undefined): string {
+  return (value || '').slice(0, 10)
+}
+
+/**
+ * A entrega pertence ao ano letivo ATIVO? As coleções natal_entregas e
+ * natal_entregas_criancas NÃO têm campo de ano — o filtro é pela DATA da
+ * entrega dentro do intervalo do ano letivo ativo (ano_letivo data_inicio →
+ * data_fim). Sem intervalo configurado, usa o ano-calendário do ano ativo
+ * (NatalPctContext.year, mesmos fallbacks do cálculo de percentuais).
+ */
+export function entregaNoAnoAtivo(
+  deliveredAt: string | undefined,
+  range: { start: string; end: string },
+  year: number,
+): boolean {
+  const day = isoDay(deliveredAt)
+  if (!day) return false
+  const start = isoDay(range.start)
+  const end = isoDay(range.end)
+  if (start && day < start) return false
+  if (end && day > end) return false
+  if (!start && !end && year > 0) return Number(day.slice(0, 4)) === year
+  return true
 }
 
 /* ageLabelFromBirthDate: helper em services/natalAge.ts */
@@ -98,12 +136,34 @@ export function NatalFamilyDialog({
   const { hasRole } = useAuth()
   // Cache da página /festa-natal (buscado UMA vez no mount da página) —
   // substitui o fetch + settings recarregados por abertura (v0.0.229/0.234).
-  const { pctByChild, minPct, ageRef, loading: pctLoading } = useNatalPct()
+  const { pctByChild, minPct, ageRef, year, loading: pctLoading } = useNatalPct()
   // Idade Mín. da Sala A — faixas etárias configuradas em Configurações
   // (card "Configuração de Salas e Faixas Etárias"). Derivado (não estado):
   // acompanha a configuração sem precisar de sincronização.
   const { classrooms } = useAcademic()
   const salaAMinAge = classrooms.find((c) => c.id === 'A')?.minAge ?? 0
+  // Intervalo do ano letivo ATIVO (ano_letivo status = "ativo"): usado para
+  // filtrar lançamentos de ANOS ANTERIORES na ficha (pedido do usuário) —
+  // a coleção não tem campo de ano, o filtro é pela data da entrega.
+  const [activeRange, setActiveRange] = useState<{ start: string; end: string }>({
+    start: '',
+    end: '',
+  })
+  useEffect(() => {
+    let cancelled = false
+    schoolYearService
+      .getActive()
+      .then((ano) => {
+        if (cancelled) return
+        setActiveRange({ start: ano?.data_inicio || '', end: ano?.data_fim || '' })
+      })
+      .catch(() => {
+        if (!cancelled) setActiveRange({ start: '', end: '' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   // Excluir lançamento: só admin autorizado (some no modo somente visualização).
   const canDeleteEntrega = canLaunch && hasRole(['admin'])
   const familyId = family?.id
@@ -223,11 +283,26 @@ export function NatalFamilyDialog({
   )
   const totalActive = activeChildren.length
   const deliveredIds = useMemo(() => deliveredChildIds(entregasCriancas), [entregasCriancas])
+  // Mapa child_id -> liberação (registro em natal_entregas_criancas, regra
+  // v0.0.350/354): exibe na ficha se a criança está LIBERADA e a justificativa
+  // ("Elegível justificado"). Somente leitura — sem alterar a lógica.
+  const liberadaByChild = useMemo(() => {
+    const map = new Map<string, NatalEntregaCrianca>()
+    for (const e of entregasCriancas) map.set(e.child_id, e)
+    return map
+  }, [entregasCriancas])
   const deliveredActive = useMemo(
     () => activeChildren.filter((c) => deliveredIds.has(c.id)).length,
     [activeChildren, deliveredIds],
   )
   const shownDelivered = entregas.length > 0 ? totalActive : deliveredActive
+  // Lançamentos VISÍVEIS (pedido do usuário): somente os do ano letivo ATIVO —
+  // entregas de anos anteriores ficam de fora da lista da ficha. O selo/árvore
+  // e o contador seguem o critério histórico, sem alteração.
+  const entregasVisiveis = useMemo(
+    () => entregas.filter((e) => entregaNoAnoAtivo(e.delivered_at, activeRange, year)),
+    [entregas, activeRange, year],
+  )
 
   return (
     <Dialog open={!!family} onOpenChange={(o) => !o && onClose()}>
@@ -236,7 +311,15 @@ export function NatalFamilyDialog({
           <>
             <DialogHeader>
               <DialogTitle className="flex items-center justify-between gap-3">
-                <span className="truncate">{family.reference_name}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate">{family.reference_name}</span>
+                  {/* Ano letivo ativo ao lado do título — mesmo padrão do modal
+                      de Elegibilidade (pedido do usuário). */}
+                  <Badge variant="outline" className="shrink-0 gap-1.5 text-sm">
+                    <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                    {year || '—'}
+                  </Badge>
+                </span>
                 {familyComplete && (
                   <img
                     src={natalTreeImg}
@@ -320,7 +403,7 @@ export function NatalFamilyDialog({
               </div>
               <div>
                 <p className="text-[11px] font-semibold text-muted-foreground uppercase mb-1">
-                  Crianças
+                  Crianças — elegibilidade à sacolinha (ano {year || '—'})
                 </p>
                 {(family.children || []).length === 0 && (
                   <p className="text-xs text-muted-foreground">Nenhuma criança cadastrada.</p>
@@ -332,6 +415,7 @@ export function NatalFamilyDialog({
                   const age = ageLabelFromBirthDate(c.birth_date)
                   const sala = getClassroomBadge(c.classroom).rawName
                   const pctInfo = pctByChild[c.id]
+                  const liberada = liberadaByChild.get(c.id)
                   const ageExempt = isChildAgeExempt(
                     c.birth_date,
                     salaAMinAge,
@@ -419,9 +503,25 @@ export function NatalFamilyDialog({
                       ) : (
                         <span
                           className="ml-auto inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
-                          title="Nenhuma chamada lançada para esta criança no ano letivo ativo — tratada como elegível"
+                          title="Nenhuma chamada lançada para esta criança no ano letivo ativo — não elegível sem liberação"
                         >
                           Sem registro de presença
+                        </span>
+                      )}
+                      {/* Liberação (v0.0.350/354): registro em
+                          natal_entregas_criancas — com ou sem justificativa.
+                          Com justificativa = "Elegível justificado". */}
+                      {liberada && (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900"
+                          title={
+                            liberada.justificativa
+                              ? `Elegível justificado — liberação: ${liberada.justificativa}`
+                              : 'Liberada para receber a sacolinha'
+                          }
+                        >
+                          <CalendarCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                          {liberada.justificativa ? 'Liberada (justificada)' : 'Liberada'}
                         </span>
                       )}
                     </div>
@@ -461,7 +561,13 @@ export function NatalFamilyDialog({
                   Somente visualização — seu papel não tem permissão para lançar sacolinhas.
                 </p>
               )}
-              {entregas.map((e) => {
+              {entregasVisiveis.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Nenhum lançamento no ano letivo ativo ({year || '—'}) — entregas de anos
+                  anteriores não são exibidas.
+                </p>
+              )}
+              {entregasVisiveis.map((e) => {
                 const url = natalEntregasService.photoUrl(e, '400x400')
                 const person = [...(family.guardians || []), ...(family.children || [])].find(
                   (p) => p.name === e.person_name,
