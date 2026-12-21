@@ -16,6 +16,12 @@ export interface NatalEntregaCrianca {
   receiver_name: string
   /** true = criança recebeu em pessoa; false = outra pessoa recebeu no lugar dela. */
   present: boolean
+  /**
+   * Justificativa da liberação/não liberação do recebimento (migração 0056),
+   * preenchida na Lista de Elegibilidade; vazia nas marcações da Lista de
+   * Entrega normal.
+   */
+  justificativa?: string
   delivered_at: string
   created: string
   updated: string

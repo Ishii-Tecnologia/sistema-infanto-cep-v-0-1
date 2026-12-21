@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Gift, Eye, Search, Users, Baby, RefreshCw, ListChecks } from 'lucide-react'
+import { Gift, Eye, Search, Users, Baby, RefreshCw, ListChecks, ClipboardList } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { VoiceTextInput } from '@/components/VoiceTextInput'
 import { NatalFamilyDialog } from '@/components/natal/NatalFamilyDialog'
 import { NatalDeliveryList } from '@/components/natal/NatalDeliveryList'
+import { NatalChildListDialog } from '@/components/natal/NatalChildListDialog'
 import {
   NatalEntregaCrianca,
   deliveredChildIds,
@@ -46,6 +47,8 @@ function FestaNatalPageInner() {
       na abertura da página e refrescadas pelo botão "Atualizar". */
   const [entregasCriancas, setEntregasCriancas] = useState<NatalEntregaCrianca[]>([])
   const [deliveryListOpen, setDeliveryListOpen] = useState(false)
+  /** Lista de elegibilidade das crianças (sacolinha de Natal) — v0.0.345+. */
+  const [childListOpen, setChildListOpen] = useState(false)
   /** IDs das famílias que já têm pelo menos um lançamento realizado (selo "Ok").
       Atualizado localmente pelo modal (onEntregasChanged) — SEM refetch de nada
       (o refetch completo ao fechar a ficha era a maior lentidão, v0.0.249). */
@@ -188,6 +191,19 @@ function FestaNatalPageInner() {
             >
               <ListChecks className="h-4 w-4 mr-1.5" aria-hidden="true" />
               Lista de Entrega
+            </Button>
+            {/* Lista de elegibilidade das crianças: frequência + marcação de
+                recebimento com justificativa (aberta a todos, gravação segue
+                canLaunch). */}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setChildListOpen(true)}
+              title="Lista das crianças cadastradas com frequência e elegibilidade à sacolinha de Natal"
+            >
+              <ClipboardList className="h-4 w-4 mr-1.5" aria-hidden="true" />
+              Elegibilidade
             </Button>
             <Button
               type="button"
@@ -332,6 +348,17 @@ function FestaNatalPageInner() {
               .then((list) => setEntregasCriancas(list))
               .catch(() => undefined)
           }}
+        />
+      )}
+
+      {childListOpen && (
+        <NatalChildListDialog
+          families={families}
+          entregas={entregasCriancas}
+          canLaunch={!accessLoading && canLaunch}
+          open={childListOpen}
+          onClose={() => setChildListOpen(false)}
+          onEntregasChanged={(list) => setEntregasCriancas(list)}
         />
       )}
     </div>

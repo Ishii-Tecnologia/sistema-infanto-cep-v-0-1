@@ -27,17 +27,22 @@ import { Child, CLASSROOMS, Family } from '@/types'
 import { calculateAgeOnCutoffDate, getClassroomBadge } from '@/lib/academic'
 import { useNatalPct } from '@/contexts/NatalPctContext'
 import { useAcademic } from '@/contexts/AcademicContext'
-import { upsertEntregaCrianca, deleteEntregaCrianca } from '@/services/natalEntregasLista'
+import {
+  upsertEntregaCrianca,
+  deleteEntregaCrianca,
+  listEntregasCriancas,
+} from '@/services/natalEntregasLista'
 import { NatalEntregaCrianca } from '@/services/natalEntregasCrianca'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
  * Lista de elegibilidade das crianças à sacolinha de Natal, aberta a partir do
  * modal "Festa de Natal — Buscar Família" (NatalFamilyDialog).
  *
  * Regras:
- *  - Ano base = ano letivo ATIVO: idades pelo corte do ano ativo (age_base_date,
- *    default 01/03 — calculateAge de lib/academic.ts) e frequência pelo ano
- *    ativo (cache NatalPctContext, services/natalPctLocal.ts).
+ *  - Ano base = ano letivo ATIVO (vindo do cache de percentuais da página):
+ *    idades pelo corte do ano ativo (age_base_date, default 01/03) e
+ *    frequência pelo ano ativo (NatalPctContext, services/natalPctLocal.ts).
  *  - "Isenta por idade": idade inferior à Idade Mín. da Sala A (faixas
  *    configuradas em Configurações) => elegível SEM filtro de frequência.
  *  - Demais crianças: % de presença >= mínimo configurado => "Elegível";
@@ -123,7 +128,6 @@ export function NatalChildListDialog({
   // (mesma fonte do NatalFamilyDialog: AcademicContext, derivado sem estado).
   const { classrooms } = useAcademic()
   const salaAMinAge = classrooms.find((c) => c.id === 'A')?.minAge ?? CLASSROOMS[0].minAge
-  const [activeYear, setActiveYear] = useState<number>(year)
   const [entregas, setEntregas] = useState<NatalEntregaCrianca[]>(entregasProp)
   const [savingChildId, setSavingChildId] = useState<string | null>(null)
   const [savingDeleteChildId, setSavingDeleteChildId] = useState<string | null>(null)
@@ -133,8 +137,7 @@ export function NatalChildListDialog({
   useEffect(() => {
     if (!open) return
     let cancelled = false
-    import('@/services/natalEntregasLista')
-      .then((m) => m.listEntregasCriancas())
+    listEntregasCriancas()
       .then((list) => {
         if (cancelled) return
         setEntregas(list)
@@ -145,21 +148,6 @@ export function NatalChildListDialog({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-
-  // Ano letivo ativo no topo (regra 5); fallback para o ano do cache.
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    schoolYearService
-      .getActive()
-      .then((sy) => {
-        if (!cancelled && sy?.ano) setActiveYear(sy.ano)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
   }, [open])
 
   const deliveredByChild = useMemo(() => {
@@ -178,9 +166,7 @@ export function NatalChildListDialog({
     for (const family of families) {
       for (const child of family.children || []) {
         if (child.active === false) continue
-        result.push(
-          buildChildRow(child, family, ageRef, activeYear, salaAMinAge, minPct, pctByChild),
-        )
+        result.push(buildChildRow(child, family, ageRef, year, salaAMinAge, minPct, pctByChild))
       }
     }
     const roomOrder = new Map(CLASSROOMS.map((room, index) => [room.id as string, index]))
@@ -191,7 +177,7 @@ export function NatalChildListDialog({
       return a.child.name.localeCompare(b.child.name, 'pt-BR')
     })
     return result
-  }, [families, ageRef, activeYear, salaAMinAge, minPct, pctByChild])
+  }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   const total = rows.length
   const totalElegiveis = rows.filter((r) => r.elegivel).length
@@ -264,11 +250,11 @@ export function NatalChildListDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* Totais fixos no topo, fora da área de rolagem (regra 1). */}
+        {/* Ano ativo + totais fixos no topo, fora da área de rolagem. */}
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="gap-1.5 text-xs">
             <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-            Ano letivo ativo: {activeYear || '—'}
+            Ano letivo ativo: {year || '—'}
           </Badge>
           <Badge variant="outline" className="gap-1.5 text-xs">
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
