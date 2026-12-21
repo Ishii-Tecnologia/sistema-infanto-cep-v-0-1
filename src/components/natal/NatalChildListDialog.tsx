@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -25,6 +25,7 @@ import { CalendarDays, ListChecks, Users, Baby, Gift, Loader2, Eye } from 'lucid
 import { useToast } from '@/hooks/use-toast'
 import { Child, CLASSROOMS, Family } from '@/types'
 import { calculateAgeOnCutoffDate, getClassroomBadge } from '@/lib/academic'
+import { cn } from '@/lib/utils'
 import { useNatalPct } from '@/contexts/NatalPctContext'
 import { useAcademic } from '@/contexts/AcademicContext'
 import {
@@ -79,6 +80,8 @@ interface ChildListRow {
   child: Child
   family: Family
   idade: number | null
+  /** % de presença no ano letivo ativo (null = sem registro). */
+  pct: number | null
   /** Situação da elegibilidade DENTRO do ano letivo ativo (sem a liberação). */
   situacao: SituacaoKind
   /** Rótulo do motivo da situação (frequência X% ≥/≥ mínimo de Y% etc.). */
@@ -130,7 +133,7 @@ function buildChildRow(
         ? `Frequência ${pct}% ≥ mínimo de ${minPct}% — requer liberação para receber`
         : `Frequência ${pct}% < mínimo de ${minPct}%`
 
-  return { child, family, idade, situacao, motivo }
+  return { child, family, idade, pct, situacao, motivo }
 }
 
 export function NatalChildListDialog({
@@ -197,6 +200,52 @@ export function NatalChildListDialog({
     })
     return result
   }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
+
+  /**
+   * Mesma lista, AGRUPADA por sala (v0.0.355, pedido do usuário): um bloco por
+   * Sala A..D (na ordem de CLASSROOMS), cada um em ordem alfabética dentro de
+   * si. Sala sem criança some da lista; criança sem sala fica no bloco "Sem
+   * sala", no fim.
+   */
+  const groups = useMemo(() => {
+    const buckets = new Map<string, ChildListRow[]>()
+    for (const row of rows) {
+      const key = (row.child.classroom as string) || 'sem-sala'
+      const list = buckets.get(key) || []
+      list.push(row)
+      buckets.set(key, list)
+    }
+    const out: Array<{
+      key: string
+      label: string
+      color: string
+      count: number
+      rows: ChildListRow[]
+    }> = []
+    for (const room of CLASSROOMS) {
+      const list = buckets.get(room.id as string)
+      if (!list || list.length === 0) continue
+      const badge = getClassroomBadge(room.id)
+      out.push({
+        key: room.id as string,
+        label: room.name,
+        color: badge.color,
+        count: list.length,
+        rows: list,
+      })
+    }
+    const leftover = buckets.get('sem-sala')
+    if (leftover && leftover.length > 0) {
+      out.push({
+        key: 'sem-sala',
+        label: 'Sem sala',
+        color: 'bg-slate-100 text-slate-800 border-slate-300',
+        count: leftover.length,
+        rows: leftover,
+      })
+    }
+    return out
+  }, [rows])
 
   const total = rows.length
   // "Elegível" = apenas as isentas por idade (idade < idade mín. da Sala A).
@@ -302,17 +351,37 @@ export function NatalChildListDialog({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row) => (
-                  <ChildRow
-                    key={row.child.id}
-                    row={row}
-                    liberacao={liberadaByChild.get(row.child.id)}
-                    canLaunch={canLaunch}
-                    saving={savingChildId === row.child.id}
-                    deleting={savingDeleteChildId === row.child.id}
-                    onSave={handleSave}
-                    onDelete={handleDelete}
-                  />
+                {groups.map((group) => (
+                  <Fragment key={group.key}>
+                    {/* Cabeçalho do bloco da sala (separação por sala, pedido do usuário). */}
+                    <TableRow className="bg-muted/60 hover:bg-muted/60">
+                      <TableCell colSpan={5} className="py-2">
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant="outline"
+                            className={cn('text-[11px] font-semibold', group.color)}
+                          >
+                            {group.label}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">
+                            {group.count} {group.count === 1 ? 'criança' : 'crianças'}
+                          </span>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                    {group.rows.map((row) => (
+                      <ChildRow
+                        key={row.child.id}
+                        row={row}
+                        liberacao={liberadaByChild.get(row.child.id)}
+                        canLaunch={canLaunch}
+                        saving={savingChildId === row.child.id}
+                        deleting={savingDeleteChildId === row.child.id}
+                        onSave={handleSave}
+                        onDelete={handleDelete}
+                      />
+                    ))}
+                  </Fragment>
                 ))}
                 {rows.length === 0 && (
                   <TableRow>
@@ -388,16 +457,14 @@ function ChildRow({
     onSave(row, text)
   }
 
-  const pctLabel = row.situacao === 'isenta' ? 'Isenta' : row.idade === null ? 'Sem registro' : ''
+  const pctLabel =
+    row.situacao === 'isenta' ? 'Isenta' : row.pct === null ? 'Sem registro' : `${row.pct}%`
 
   return (
     <TableRow>
       <TableCell className="align-top">
         <div className="font-medium text-sm">{row.child.name}</div>
-        <div className="text-xs text-muted-foreground">
-          {row.family.reference_name}
-          {row.child.classroom ? ` · ${getClassroomBadge(row.child.classroom).rawName}` : ''}
-        </div>
+        <div className="text-xs text-muted-foreground">{row.family.reference_name}</div>
       </TableCell>
       <TableCell className="align-top text-sm">
         {row.idade === null ? '—' : `${row.idade} anos`}
