@@ -46,13 +46,16 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *  - "Isenta por idade": idade inferior à Idade Mín. da Sala A (faixas
  *    configuradas em Configurações) => elegível SEM filtro de frequência.
  *  - Demais crianças: % de presença >= mínimo configurado => "Elegível";
- *    abaixo => "Não elegível".
- *  - LIBERAÇÃO (v0.0.349, era "Recebimento"): marcar com justificativa
+ *    abaixo => "Não elegível" (motivo mostra a frequência e o mínimo).
+ *  - LIBERAÇÃO (v0.0.350, antes "Recebimento"): marcar com justificativa
  *    (gravada em natal_entregas_criancas.justificativa — migração 0056)
  *    LIBERA a criança: só a liberada aparece na Lista de Entrega da página
  *    (filtro por justificativa em NatalDeliveryList). Situação exibe
  *    "Elegível justificado". Somente canLaunch altera; sem permissão a lista
  *    é somente leitura.
+ *  - TODAS as crianças cadastradas aparecem (todas as salas, isentas e não
+ *    elegíveis incluídas) — a página carrega o cadastro inteiro via
+ *    familyService.getAll('all'), sem paginação nem filtro de sala.
  *  - Recalcula só quando abre; marcações atualizadas em memória (sem refetch).
  */
 
@@ -68,13 +71,15 @@ interface NatalChildListDialogProps {
   onEntregasChanged: (entregas: NatalEntregaCrianca[]) => void
 }
 
+type SituacaoKind = 'isenta' | 'elegivel' | 'nao_elegivel'
+
 interface ChildListRow {
   child: Child
   family: Family
   idade: number | null
-  isentaPorIdade: boolean
-  pct: number | null
-  elegivel: boolean
+  /** Situação da elegibilidade DENTRO do ano letivo ativo (sem a liberação). */
+  situacao: SituacaoKind
+  /** Rótulo do motivo da situação (frequência X% ≥/≥ mínimo de Y% etc.). */
   motivo: string
 }
 
@@ -105,16 +110,18 @@ function buildChildRow(
   const pctEntry = pctByChild[child.id]
   const pct = pctEntry ? pctEntry.pct : null
   // Sem registro de presença: não bloqueia (mesma regra de isChildEligible).
-  const elegivel = isenta || (pct !== null && pct >= minPct)
+  const situacao: SituacaoKind = isenta
+    ? 'isenta'
+    : pct === null || pct >= minPct
+      ? 'elegivel'
+      : 'nao_elegivel'
   const motivo = isenta
     ? `Isenta por idade (idade mín. da Sala A: ${salaAMinAge} anos) — sacolinha sem filtro de frequência`
     : pct === null
       ? 'Sem registro de presença no ano letivo ativo'
-      : pct >= minPct
-        ? `Frequência ${pct}% ≥ mínimo de ${minPct}%`
-        : `Frequência ${pct}% < mínimo de ${minPct}%`
+      : `Frequência ${pct}% ${pct >= minPct ? '≥' : '<'} mínimo de ${minPct}%`
 
-  return { child, family, idade, isentaPorIdade: isenta, pct, elegivel, motivo }
+  return { child, family, idade, situacao, motivo }
 }
 
 export function NatalChildListDialog({
@@ -153,16 +160,16 @@ export function NatalChildListDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  const deliveredByChild = useMemo(() => {
+  const liberadaByChild = useMemo(() => {
     const map = new Map<string, NatalEntregaCrianca>()
     for (const e of entregas) map.set(e.child_id, e)
     return map
   }, [entregas])
 
   /**
-   * Todas as crianças ativas de todas as famílias, ordenadas por sala (Pré +
-   * SALA A..SALA D, CLASSROOMS) e nome. Cada linha leva sua idade de
-   * referência, % de presença no ano ativo e situação de elegibilidade.
+   * TODAS as crianças ativas de todas as famílias (todas as salas), ordenadas
+   * por sala (Pré + SALA A..SALA D, CLASSROOMS) e nome. Cada linha leva sua
+   * idade de referência, % de presença no ano ativo e situação de elegibilidade.
    */
   const rows = useMemo(() => {
     const result: ChildListRow[] = []
@@ -183,11 +190,11 @@ export function NatalChildListDialog({
   }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   const total = rows.length
-  const totalElegiveis = rows.filter((r) => r.elegivel).length
-  const totalIsentas = rows.filter((r) => r.isentaPorIdade).length
-  const totalRecebidas = deliveredByChild.size
+  const totalElegiveis = rows.filter((r) => r.situacao === 'elegivel').length
+  const totalIsentas = rows.filter((r) => r.situacao === 'isenta').length
+  const totalLiberadas = liberadaByChild.size
 
-  /** Marca o recebimento: cria/atualiza com justificativa obrigatória. */
+  /** Marca a liberação: cria/atualiza com justificativa obrigatória. */
   const handleSave = async (row: ChildListRow, justificativa: string) => {
     setSavingChildId(row.child.id)
     try {
@@ -197,7 +204,7 @@ export function NatalChildListDialog({
       onEntregasChanged(next)
       toast({
         title: 'Sistema Infanto-CEP',
-        description: `Recebimento de ${row.child.name} registrado.`,
+        description: `Liberação de ${row.child.name} registrada.`,
       })
     } catch (err) {
       toast({
@@ -210,7 +217,7 @@ export function NatalChildListDialog({
     }
   }
 
-  /** Desmarca o recebimento da criança (exclui o registro). */
+  /** Desmarca a liberação da criança (exclui o registro). */
   const handleDelete = async (row: ChildListRow) => {
     setSavingDeleteChildId(row.child.id)
     try {
@@ -220,7 +227,7 @@ export function NatalChildListDialog({
       onEntregasChanged(next)
       toast({
         title: 'Sistema Infanto-CEP',
-        description: `Marcação de ${row.child.name} removida.`,
+        description: `Liberação de ${row.child.name} removida.`,
       })
     } catch (err) {
       toast({
@@ -273,7 +280,7 @@ export function NatalChildListDialog({
           </Badge>
           <Badge variant="outline" className="gap-1.5 text-xs">
             <Baby className="h-3.5 w-3.5" aria-hidden="true" />
-            {totalRecebidas} {totalRecebidas === 1 ? 'recebida' : 'recebidas'}
+            {totalLiberadas} {totalLiberadas === 1 ? 'liberada' : 'liberadas'}
           </Badge>
         </div>
 
@@ -286,7 +293,7 @@ export function NatalChildListDialog({
                   <TableHead className="w-[10%]">Idade</TableHead>
                   <TableHead className="w-[12%]">Frequência</TableHead>
                   <TableHead className="w-[22%]">Situação</TableHead>
-                  <TableHead className="w-[28%]">Recebimento</TableHead>
+                  <TableHead className="w-[28%]">Liberação</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -294,7 +301,7 @@ export function NatalChildListDialog({
                   <ChildRow
                     key={row.child.id}
                     row={row}
-                    entrega={deliveredByChild.get(row.child.id)}
+                    liberacao={liberadaByChild.get(row.child.id)}
                     canLaunch={canLaunch}
                     saving={savingChildId === row.child.id}
                     deleting={savingDeleteChildId === row.child.id}
@@ -327,10 +334,10 @@ export function NatalChildListDialog({
   )
 }
 
-/** Uma linha da tabela: dados + marcação de recebimento (toggle + justificativa). */
+/** Uma linha da tabela: dados + marcação de liberação (toggle + justificativa). */
 function ChildRow({
   row,
-  entrega,
+  liberacao,
   canLaunch,
   saving,
   deleting,
@@ -338,24 +345,24 @@ function ChildRow({
   onDelete,
 }: {
   row: ChildListRow
-  entrega: NatalEntregaCrianca | undefined
+  liberacao: NatalEntregaCrianca | undefined
   canLaunch: boolean
   saving: boolean
   deleting: boolean
   onSave: (row: ChildListRow, justificativa: string) => void
   onDelete: (row: ChildListRow) => void
 }) {
-  const [justificativa, setJustificativa] = useState(entrega?.justificativa ?? '')
-  const [showJustificativa, setShowJustificativa] = useState(Boolean(entrega))
+  const [justificativa, setJustificativa] = useState(liberacao?.justificativa ?? '')
+  const [showJustificativa, setShowJustificativa] = useState(Boolean(liberacao))
   const [erro, setErro] = useState<string | null>(null)
 
   // Marcação em aberto: ao mudar a marcação (abrir/cerrar), o campo de
   // justificativa aparece/oculta; ao desmarcar, o texto é limpo.
   useEffect(() => {
-    setJustificativa(entrega?.justificativa ?? '')
-    setShowJustificativa(Boolean(entrega))
+    setJustificativa(liberacao?.justificativa ?? '')
+    setShowJustificativa(Boolean(liberacao))
     setErro(null)
-  }, [entrega])
+  }, [liberacao])
 
   const handleToggle = (checked: boolean | 'indeterminate') => {
     if (!canLaunch) return
@@ -370,13 +377,13 @@ function ChildRow({
   const handleSaveClick = () => {
     const text = justificativa.trim()
     if (!text) {
-      setErro('Informe a justificativa para marcar o recebimento.')
+      setErro('Informe a justificativa para liberar o recebimento.')
       return
     }
     onSave(row, text)
   }
 
-  const pctLabel = row.pct === null ? 'Sem registro' : `${row.pct}%`
+  const pctLabel = row.situacao === 'isenta' ? 'Isenta' : row.idade === null ? 'Sem registro' : ''
 
   return (
     <TableRow>
@@ -392,11 +399,11 @@ function ChildRow({
       </TableCell>
       <TableCell className="align-top text-sm">{pctLabel}</TableCell>
       <TableCell className="align-top text-xs">
-        {row.isentaPorIdade ? (
+        {row.situacao === 'isenta' ? (
           <Badge variant="secondary" className="gap-1 text-[11px]">
             Isenta por idade
           </Badge>
-        ) : row.elegivel ? (
+        ) : row.situacao === 'elegivel' ? (
           <Badge className="gap-1 bg-emerald-600 text-white text-[11px]">Elegível</Badge>
         ) : (
           <Badge variant="destructive" className="gap-1 text-[11px]">
@@ -409,13 +416,13 @@ function ChildRow({
         <div className="flex items-center gap-2">
           <Checkbox
             id={`entrega-${row.child.id}`}
-            checked={Boolean(entrega)}
+            checked={Boolean(liberacao)}
             disabled={!canLaunch || saving || deleting}
             onCheckedChange={handleToggle}
-            aria-label={`Marcar recebimento da sacolinha de ${row.child.name}`}
+            aria-label={`Liberar recebimento da sacolinha de ${row.child.name}`}
           />
           <Label htmlFor={`entrega-${row.child.id}`} className="text-xs font-normal">
-            {entrega ? 'Recebeu' : 'Marcar recebimento'}
+            {liberacao ? 'Liberada' : 'Liberar recebimento'}
           </Label>
         </div>
         {showJustificativa && canLaunch && (
@@ -427,7 +434,7 @@ function ChildRow({
                 if (erro) setErro(null)
               }}
               placeholder="Justificativa (obrigatória)"
-              aria-label={`Justificativa do recebimento de ${row.child.name}`}
+              aria-label={`Justificativa da liberação de ${row.child.name}`}
               maxLength={500}
             />
             {erro && <p className="text-xs text-destructive">{erro}</p>}
@@ -440,13 +447,13 @@ function ChildRow({
               onClick={handleSaveClick}
             >
               {saving ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : null}
-              {entrega ? 'Atualizar justificativa' : 'Confirmar'}
+              {liberacao ? 'Atualizar justificativa' : 'Confirmar'}
             </Button>
           </div>
         )}
-        {!canLaunch && entrega?.justificativa ? (
+        {!canLaunch && liberacao?.justificativa ? (
           <div className="text-xs text-muted-foreground mt-1">
-            Justificativa: {entrega.justificativa}
+            Justificativa: {liberacao.justificativa}
           </div>
         ) : null}
       </TableCell>
