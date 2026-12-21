@@ -21,7 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { CalendarDays, ListChecks, Users, Baby, Gift, Clock, Loader2, Eye } from 'lucide-react'
+import { CalendarDays, ListChecks, Users, Baby, Gift, Loader2, Eye } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { Child, CLASSROOMS, Family } from '@/types'
 import { calculateAgeOnCutoffDate, getClassroomBadge } from '@/lib/academic'
@@ -43,10 +43,12 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *  - Ano base = ano letivo ATIVO (vindo do cache de percentuais da página):
  *    idades pelo corte do ano ativo (age_base_date, default 01/03) e
  *    frequência pelo ano ativo (NatalPctContext, services/natalPctLocal.ts).
- *  - "Isenta por idade": idade inferior à Idade Mín. da Sala A (faixas
- *    configuradas em Configurações) => elegível SEM filtro de frequência.
- *  - Demais crianças: % de presença >= mínimo configurado => "Elegível";
- *    abaixo => "Não elegível" (motivo mostra a frequência e o mínimo).
+ *  - "Elegível" SOMENTE para isentas por idade (idade inferior à Idade Mín.
+ *    da Sala A, faixas configuradas em Configurações) — sem filtro extra.
+ *  - TODAS as demais crianças são avaliadas pelo filtro do % de presença
+ *    configurado: sem registro de presença ou % abaixo do mínimo =>
+ *    "Não elegível"; % >= mínimo => "Atende à frequência" (ainda precisa de
+ *    liberação com justificativa para receber a sacolinha).
  *  - LIBERAÇÃO (v0.0.350, antes "Recebimento"): marcar com justificativa
  *    (gravada em natal_entregas_criancas.justificativa — migração 0056)
  *    LIBERA a criança: só a liberada aparece na Lista de Entrega da página
@@ -71,7 +73,7 @@ interface NatalChildListDialogProps {
   onEntregasChanged: (entregas: NatalEntregaCrianca[]) => void
 }
 
-type SituacaoKind = 'isenta' | 'elegivel' | 'nao_elegivel'
+type SituacaoKind = 'isenta' | 'atende' | 'nao_elegivel'
 
 interface ChildListRow {
   child: Child
@@ -109,17 +111,24 @@ function buildChildRow(
 
   const pctEntry = pctByChild[child.id]
   const pct = pctEntry ? pctEntry.pct : null
-  // Sem registro de presença: não bloqueia (mesma regra de isChildEligible).
+  // TODAS as demais crianças passam pelo filtro do % de presença configurado:
+  // sem registro de presença NÃO é elegível (regra antiga removida) e % abaixo
+  // do mínimo também não; % >= mínimo mostra que atende, mas ainda exige
+  // liberação (justificativa) para receber a sacolinha.
   const situacao: SituacaoKind = isenta
     ? 'isenta'
-    : pct === null || pct >= minPct
-      ? 'elegivel'
-      : 'nao_elegivel'
+    : pct === null
+      ? 'nao_elegivel'
+      : pct >= minPct
+        ? 'atende'
+        : 'nao_elegivel'
   const motivo = isenta
-    ? `Isenta por idade (idade mín. da Sala A: ${salaAMinAge} anos) — sacolinha sem filtro de frequência`
+    ? `Isenta por idade (idade mín. da Sala A: ${salaAMinAge} anos) — elegível`
     : pct === null
       ? 'Sem registro de presença no ano letivo ativo'
-      : `Frequência ${pct}% ${pct >= minPct ? '≥' : '<'} mínimo de ${minPct}%`
+      : pct >= minPct
+        ? `Frequência ${pct}% ≥ mínimo de ${minPct}% — requer liberação para receber`
+        : `Frequência ${pct}% < mínimo de ${minPct}%`
 
   return { child, family, idade, situacao, motivo }
 }
@@ -190,8 +199,8 @@ export function NatalChildListDialog({
   }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   const total = rows.length
-  const totalElegiveis = rows.filter((r) => r.situacao === 'elegivel').length
-  const totalIsentas = rows.filter((r) => r.situacao === 'isenta').length
+  // "Elegível" = apenas as isentas por idade (idade < idade mín. da Sala A).
+  const totalElegiveis = rows.filter((r) => r.situacao === 'isenta').length
   const totalLiberadas = liberadaByChild.size
 
   /** Marca a liberação: cria/atualiza com justificativa obrigatória. */
@@ -272,11 +281,7 @@ export function NatalChildListDialog({
           </Badge>
           <Badge variant="outline" className="gap-1.5 text-xs">
             <Gift className="h-3.5 w-3.5" aria-hidden="true" />
-            {totalElegiveis} {totalElegiveis === 1 ? 'elegível' : 'elegíveis'}
-          </Badge>
-          <Badge variant="outline" className="gap-1.5 text-xs">
-            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-            {totalIsentas} {totalIsentas === 1 ? 'isenta por idade' : 'isentas por idade'}
+            {totalElegiveis} {totalElegiveis === 1 ? 'elegível' : 'elegíveis'} (isentas por idade)
           </Badge>
           <Badge variant="outline" className="gap-1.5 text-xs">
             <Baby className="h-3.5 w-3.5" aria-hidden="true" />
@@ -400,11 +405,11 @@ function ChildRow({
       <TableCell className="align-top text-sm">{pctLabel}</TableCell>
       <TableCell className="align-top text-xs">
         {row.situacao === 'isenta' ? (
-          <Badge variant="secondary" className="gap-1 text-[11px]">
-            Isenta por idade
-          </Badge>
-        ) : row.situacao === 'elegivel' ? (
           <Badge className="gap-1 bg-emerald-600 text-white text-[11px]">Elegível</Badge>
+        ) : row.situacao === 'atende' ? (
+          <Badge variant="secondary" className="gap-1 text-[11px]">
+            Atende à frequência
+          </Badge>
         ) : (
           <Badge variant="destructive" className="gap-1 text-[11px]">
             Não elegível
