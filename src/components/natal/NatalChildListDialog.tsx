@@ -47,9 +47,12 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *    configuradas em Configurações) => elegível SEM filtro de frequência.
  *  - Demais crianças: % de presença >= mínimo configurado => "Elegível";
  *    abaixo => "Não elegível".
- *  - Marcação de recebimento em aberto por criança: marcar exige justificativa
- *    (gravada em natal_entregas_criancas.justificativa — migração 0056).
- *    Somente canLaunch altera; sem permissão a lista é somente leitura.
+ *  - LIBERAÇÃO (v0.0.349, era "Recebimento"): marcar com justificativa
+ *    (gravada em natal_entregas_criancas.justificativa — migração 0056)
+ *    LIBERA a criança: só a liberada aparece na Lista de Entrega da página
+ *    (filtro por justificativa em NatalDeliveryList). Situação exibe
+ *    "Elegível justificado". Somente canLaunch altera; sem permissão a lista
+ *    é somente leitura.
  *  - Recalcula só quando abre; marcações atualizadas em memória (sem refetch).
  */
 
