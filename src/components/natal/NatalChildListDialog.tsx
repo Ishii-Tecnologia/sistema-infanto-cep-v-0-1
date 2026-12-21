@@ -12,7 +12,6 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Table,
   TableBody,
@@ -305,6 +304,11 @@ export function NatalChildListDialog({
           <DialogTitle className="flex flex-wrap items-center gap-2">
             <ListChecks className="h-5 w-5 text-rose-600" aria-hidden="true" />
             Crianças cadastradas — elegibilidade à sacolinha
+            {/* Ano letivo ativo AO LADO DO TÍTULO (pedido do usuário, v0.0.358). */}
+            <Badge variant="outline" className="gap-1.5 text-sm">
+              <CalendarDays className="h-4 w-4" aria-hidden="true" />
+              {year || '—'}
+            </Badge>
             {!canLaunch && (
               <Badge variant="outline" className="gap-1 text-[11px]">
                 <Eye className="h-3 w-3" aria-hidden="true" />
@@ -318,12 +322,9 @@ export function NatalChildListDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* Ano ativo + totais fixos no topo, fora da área de rolagem. */}
+        {/* Totais fixos no topo, fora da área de rolagem (o ano letivo ativo
+            ficou ao lado do título, pedido do usuário). */}
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className="gap-1.5 text-xs">
-            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-            Ano letivo ativo: {year || '—'}
-          </Badge>
           <Badge variant="outline" className="gap-1.5 text-xs">
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
             {total} {total === 1 ? 'criança' : 'crianças'}
@@ -338,7 +339,12 @@ export function NatalChildListDialog({
           </Badge>
         </div>
 
-        <ScrollArea className="flex-1 min-h-0 pr-3">
+        {/* Corpo com rolagem PRÓPRIA (pedido do usuário: a lista deve correr —
+            147 crianças navegáveis dentro do modal). Área de altura limitada
+            com overflow-y-auto (ScrollArea do Radix não rola quando a tabela
+            interna força a altura); cabeçalho do modal e badges ficam fixos
+            fora da área. min-h-0 é o que permite o flex-1 encolher. */}
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1 motion-safe:scroll-smooth">
           <div className="rounded-md border overflow-hidden">
             <Table>
               <TableHeader>
@@ -396,7 +402,7 @@ export function NatalChildListDialog({
               </TableBody>
             </Table>
           </div>
-        </ScrollArea>
+        </div>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
