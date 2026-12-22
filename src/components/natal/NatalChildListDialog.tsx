@@ -21,6 +21,13 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Search, CalendarDays, ListChecks, Users, Baby, Gift, Loader2, Eye } from 'lucide-react'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { Child, CLASSROOMS, Family } from '@/types'
 import { getClassroomBadge } from '@/lib/academic'
@@ -154,13 +161,16 @@ export function NatalChildListDialog({
   const [savingDeleteChildId, setSavingDeleteChildId] = useState<string | null>(null)
   // Busca por nome da criança (contendo, sem caixa/acentos — normalizeSearchText).
   const [search, setSearch] = useState('')
+  // Filtro por sala ('ALL' = todas; caso contrário o id da sala ou 'SEM_SALA').
+  const [salaFilter, setSalaFilter] = useState<string>('ALL')
 
   // Recarrega os dados de marcação cada vez que o diálogo abre (padrão do
-  // NatalFamilyDialog: recarrega pct/minPct/ageRef sempre que abre); a busca
-  // recomeça vazia a cada abertura.
+  // NatalFamilyDialog: recarrega pct/minPct/ageRef sempre que abre); a busca e
+  // o filtro de sala recomeçam do zero a cada abertura.
   useEffect(() => {
     if (!open) return
     setSearch('')
+    setSalaFilter('ALL')
     let cancelled = false
     listEntregasCriancas()
       .then((list) => {
@@ -215,15 +225,22 @@ export function NatalChildListDialog({
   }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   /**
-   * Lista FILTRADA pela busca por nome da criança: contendo, sem diferenciar
-   * caixa nem acentos (mesma normalização da busca de famílias). Vazia =>
-   * todas as crianças. Os badges de resumo continuam com os TOTAIS.
+   * Lista FILTRADA pela busca por nome da criança (contendo, sem diferenciar
+   * caixa nem acentos — mesma normalização da busca de famílias) COMBINADA com
+   * o filtro por sala (v0.0.373). Vazios => todas as crianças. Os badges de
+   * resumo continuam com os TOTAIS gerais.
    */
   const filteredRows = useMemo(() => {
     const q = normalizeSearchText(search).trim()
-    if (!q) return rows
-    return rows.filter((row) => normalizeSearchText(row.child.name).includes(q))
-  }, [rows, search])
+    return rows.filter((row) => {
+      if (salaFilter !== 'ALL') {
+        const room = (row.child.classroom as string) || 'SEM_SALA'
+        if (room !== salaFilter) return false
+      }
+      if (q && !normalizeSearchText(row.child.name).includes(q)) return false
+      return true
+    })
+  }, [rows, search, salaFilter])
 
   const groups = useMemo(() => groupChildRows(rows), [rows])
   const filteredGroups = useMemo(() => groupChildRows(filteredRows), [filteredRows])
@@ -322,25 +339,46 @@ export function NatalChildListDialog({
           </Badge>
         </div>
 
-        {/* Busca por nome da criança — filtra a lista conforme se digita; os
-            badges de resumo acima continuam com os totais gerais. */}
-        <div className="space-y-1.5">
-          <Label htmlFor="natal-child-search" className="text-xs font-medium">
-            Buscar criança
-          </Label>
-          <div className="relative">
-            <Search
-              className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              id="natal-child-search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Digite o nome da criança…"
-              autoComplete="off"
-              className="pl-8"
-            />
+        {/* Busca por nome + filtro por sala (v0.0.373, combinados); os badges
+            de resumo acima continuam com os totais gerais. */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_180px]">
+          <div className="space-y-1.5">
+            <Label htmlFor="natal-child-search" className="text-xs font-medium">
+              Buscar criança
+            </Label>
+            <div className="relative">
+              <Search
+                className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="natal-child-search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Digite o nome da criança…"
+                autoComplete="off"
+                className="pl-8"
+              />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="natal-child-sala" className="text-xs font-medium">
+              Sala
+            </Label>
+            <Select value={salaFilter} onValueChange={setSalaFilter}>
+              <SelectTrigger id="natal-child-sala" aria-label="Filtrar por sala">
+                <SelectValue placeholder="Todas" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Todas</SelectItem>
+                {CLASSROOMS.map((room) => (
+                  <SelectItem key={room.id} value={room.id}>
+                    {room.name}
+                  </SelectItem>
+                ))}
+                <SelectItem value="SEM_SALA">Sem sala</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
@@ -364,18 +402,16 @@ export function NatalChildListDialog({
               <TableBody>
                 {filteredGroups.map((group) => (
                   <Fragment key={group.key}>
-                    {/* Cabeçalho do bloco da sala (separação por sala, pedido do usuário). */}
-                    <TableRow className="bg-muted/60 hover:bg-muted/60">
+                    {/* Tarja azul-escura do bloco da sala: NOME + QUANTIDADE
+                        (v0.0.373, pedido do usuário). */}
+                    <TableRow className="bg-slate-800 hover:bg-slate-800">
                       <TableCell colSpan={5} className="py-2">
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            variant="outline"
-                            className={cn('text-[11px] font-semibold', group.color)}
-                          >
+                        <div className="flex items-center gap-2 text-white">
+                          <span className="text-xs font-bold tracking-wide uppercase">
                             {group.label}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {group.count} {group.count === 1 ? 'criança' : 'crianças'}
+                          </span>
+                          <span className="text-xs font-medium text-slate-200">
+                            — {group.count} {group.count === 1 ? 'criança' : 'crianças'}
                           </span>
                         </div>
                       </TableCell>
@@ -410,7 +446,8 @@ export function NatalChildListDialog({
                       colSpan={5}
                       className="text-center text-sm text-muted-foreground py-8"
                     >
-                      Nenhuma criança encontrada para &quot;{search.trim()}&quot;.
+                      Nenhuma criança encontrada para os filtros aplicados
+                      {search.trim() ? ` ("${search.trim()}")` : ''}.
                     </TableCell>
                   </TableRow>
                 )}

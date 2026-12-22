@@ -5,11 +5,14 @@ import { Child } from '@/types'
 /**
  * Percentual de presença por criança no ano letivo ATIVO — Festa de Natal.
  *
- * Calculado NO SERVIDOR pela rota custom GET /ceps/natal-attendance-pct
- * (pocketbase/hooks/natal_attendance_pct.pb.js), que agrega as presenças sem
- * carregá-las no cliente. Denominador = aulas com chamada lançada PARA a
- * criança no ano ativo (qualquer sala — sobrevive a mudança de sala no ano);
- * numerador = presenças "present" ou "justified" nessas aulas.
+ * A fonte da UI é o cálculo NO PRÓPRIO FRONTEND (services/natalPctLocal.ts,
+ * via NatalPctContext) — MESMA REGRA dos relatórios de presença do sistema
+ * (services/attendanceReports.ts): denominador = AULAS NÃO CANCELADAS dentro
+ * da vigência (Início→Encerramento) do ano letivo ativo; numerador = registros
+ * de presença REAIS da criança (status "present") nessas aulas. Falta e falta
+ * justificada NÃO somam presença. A rota GET /ceps/natal-attendance-pct
+ * (pocketbase/hooks/natal_attendance_pct.pb.js) continua existindo, mas deixou
+ * de ser a fonte da UI.
  */
 
 export const FESTA_NATAL_MIN_PRESENCE_PCT_KEY = 'festa_natal_min_presence_pct'

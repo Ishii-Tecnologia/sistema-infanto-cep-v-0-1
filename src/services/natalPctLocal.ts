@@ -14,13 +14,15 @@ import { ChildAttendancePct, NatalAttendancePctResponse } from '@/services/natal
  * que o app já pode ler; a rota do servidor continua existindo, mas deixou de
  * ser a fonte da UI.
  *
- * MESMA REGRA do hook (pocketbase/hooks/natal_attendance_pct.pb.js):
+ * MESMA REGRA dos relatórios de presença (services/attendanceReports.ts):
  *   - Ano letivo ativo: coleção ano_letivo, status = "ativo"
  *     (fallbacks: system_settings.school_year → maior ano cadastrado);
- *   - Denominador: aulas (lessons, year numérico = ano ativo) com chamada
- *     lançada PARA a criança no ano ativo — qualquer sala (Set por lesson_id:
- *     a criança só entra uma vez por aula, mesmo com chamadas repetidas);
- *   - Numerador: dessas aulas, as com status "present" OU "justified";
+ *   - Denominador: AULAS NÃO CANCELADAS (status != "canceled") do ano ativo
+ *     DENTRO DA VIGÊNCIA (Início→Encerramento do ano_letivo ativo; sem
+ *     intervalo configurado, todas as aulas do ano);
+ *   - Numerador: registros de presença REAIS da criança nessas aulas
+ *     (status "present"). Falta e falta justificada NÃO somam presença
+ *     (mesma contagem de presents/absents/justified dos relatórios);
  *   - person_kind = "guardian" é excluído ('' legado pré-0032 conta como
  *     criança — só "guardian" é chamada de responsável);
  *   - Percentual 0–100, arredondado em 1 casa, teto em 100;
@@ -60,39 +62,116 @@ async function getLatestAno(): Promise<number> {
   return first?.ano ?? 0
 }
 
-/** Ano letivo ativo com os MESMOS fallbacks do hook. */
-export async function getActiveNatalYear(): Promise<number> {
+/** Dia "YYYY-MM-DD" de uma data PocketBase ("2027-03-06 00:00:00.000Z" etc.). */
+function isoDay(value: string | undefined): string {
+  return (value || '').slice(0, 10)
+}
+
+/**
+ * Ano letivo ativo + vigência (Início→Encerramento), com os MESMOS fallbacks do
+ * hook. `start`/`end` vazios = vigência não configurada (todas as aulas do ano).
+ */
+export async function getActiveNatalYearVigencia(): Promise<{
+  year: number
+  start: string
+  end: string
+}> {
   const active = await schoolYearService.getActive().catch(() => null)
-  if (active?.ano) return active.ano
+  if (active?.ano) {
+    return { year: active.ano, start: isoDay(active.data_inicio), end: isoDay(active.data_fim) }
+  }
 
   // Fallback 1: system_settings.school_year (JSON com campo year)
+  let year = 0
   try {
     const item = await pb.collection('system_settings').getFirstListItem('key = "school_year"')
     const parsed = typeof item.value === 'string' ? JSON.parse(item.value) : item.value
-    const year = typeof parsed === 'object' && parsed ? Number(parsed.year) : NaN
-    if (Number.isFinite(year) && year > 0) return year
+    const parsedYear = typeof parsed === 'object' && parsed ? Number(parsed.year) : NaN
+    if (Number.isFinite(parsedYear) && parsedYear > 0) year = parsedYear
   } catch {
     // sem configuração: segue para o próximo fallback
   }
+  if (!year) year = await getLatestAno()
+  return { year, start: '', end: '' }
+}
 
-  // Fallback 2: maior ano cadastrado
-  return getLatestAno()
+/** Ano letivo ativo (mantido para compatibilidade com quem só precisa do ano). */
+export async function getActiveNatalYear(): Promise<number> {
+  return (await getActiveNatalYearVigencia()).year
+}
+
+/**
+ * CÁLCULO PURO (testável): agrega as presenças por criança a partir das aulas
+ * não canceladas da vigência e dos registros de presença reais — a MESMA regra
+ * dos relatórios de presença (attendanceReports.processReport):
+ * total_lessons = aulas elegíveis; present/absent/justified = contagem de
+ * registros da criança nessas aulas; pct = present / total_lessons (0–100,
+ * 1 casa). Criança sem NENHUM registro fica fora do mapa.
+ */
+export function aggregateNatalPct(
+  lessons: Lesson[],
+  attendances: Attendance[],
+  vigencia: { start: string; end: string },
+): Record<string, ChildAttendancePct> {
+  // 1. Aulas elegíveis do ano ativo: NÃO canceladas e dentro da vigência
+  //    (Início→Encerramento; extremos abertos quando não configurados).
+  const lessonEligible: Record<string, boolean> = {}
+  for (const lesson of lessons) {
+    if (lesson.status === 'canceled') continue
+    const day = isoDay(lesson.date)
+    if (!day) continue
+    if (vigencia.start && day < vigencia.start) continue
+    if (vigencia.end && day > vigencia.end) continue
+    lessonEligible[lesson.id] = true
+  }
+
+  // 2. Agrega os registros de presença reais por criança (mesma contagem dos
+  //    relatórios: present/absent/justified; guardian excluído).
+  const childCounts: Record<string, { present: number; absent: number; justified: number }> = {}
+  for (const att of attendances) {
+    if (!att.lesson_id || !lessonEligible[att.lesson_id]) continue // aula fora/cancelada
+    if (att.person_kind === 'guardian') continue // só crianças
+    const childId = att.child_id
+    if (!childId) continue
+
+    if (!childCounts[childId]) childCounts[childId] = { present: 0, absent: 0, justified: 0 }
+    if (att.status === 'present') childCounts[childId].present++
+    else if (att.status === 'absent') childCounts[childId].absent++
+    else if (att.status === 'justified') childCounts[childId].justified++
+  }
+
+  // 3. Percentual: presentes ÷ aulas não canceladas da vigência (1 casa, teto 100).
+  const totalLessons = Object.keys(lessonEligible).length
+  const children: Record<string, ChildAttendancePct> = {}
+  for (const childId of Object.keys(childCounts)) {
+    const counts = childCounts[childId]
+    const pct =
+      totalLessons > 0 ? Math.min(100, Math.round((counts.present / totalLessons) * 1000) / 10) : 0
+    children[childId] = {
+      total_lessons: totalLessons,
+      present: counts.present,
+      absent: counts.absent,
+      justified: counts.justified,
+      pct,
+    }
+  }
+  return children
 }
 
 /**
  * Busca lessons e attendances do ano ativo e devolve o mapa child_id ->
  * percentuais (mesma chave child_id usada pelo pctByChild do
- * NatalFamilyDialog/NatalLaunchDialog).
+ * NatalFamilyDialog/NatalLaunchDialog/NatalChildListDialog).
  *
- * Otimização v0.0.235: as presenças são baixadas JÁ FILTRADAS pelas aulas do
- * ano ativo (grupos de 30 lesson_ids por filtro OR — PocketBase não indexa
- * consultas OR muito grandes), em vez de baixar a tabela inteira. O resultado
- * é idêntico: attendances só entram no cálculo se lesson_id pertencer às
- * aulas do ano. Consumido pelo cache da página (contexts/NatalPctContext.tsx),
- * que busca UMA VEZ ao montar /festa-natal.
+ * A presenças são baixadas JÁ FILTRADAS pelas aulas do ano ativo (grupos de 30
+ * lesson_ids por filtro OR — PocketBase não indexa consultas OR muito grandes),
+ * em vez de baixar a tabela inteira. A seleção de aulas elegíveis (não
+ * canceladas, dentro da vigência) e a agregação ficam em aggregateNatalPct.
+ * Consumido pelo cache da página (contexts/NatalPctContext.tsx), que busca UMA
+ * VEZ ao montar /festa-natal.
  */
 export async function fetchNatalAttendancePctLocal(): Promise<NatalAttendancePctResponse> {
-  const year = await getActiveNatalYear()
+  const { year, start, end } = await getActiveNatalYearVigencia()
   if (!year) return { year: 0, children: {} }
 
   // Aulas do ano ativo (qualquer sala) — year é campo numérico: comparação
@@ -103,41 +182,10 @@ export async function fetchNatalAttendancePctLocal(): Promise<NatalAttendancePct
   })
 
   const lessonIds = lessons.map((lesson) => lesson.id)
-  const lessonExists: Record<string, boolean> = {}
-  for (const id of lessonIds) lessonExists[id] = true
 
   // Presenças das aulas do ano ativo, em lotes de 30 lesson_ids (OR) — nunca
   // a tabela inteira (o ano anterior ficaria na resposta).
   const attendances = lessonIds.length ? await fetchAttendancesByLessons(lessonIds) : []
 
-  // childId -> Set de lesson_ids COM chamada lançada p/ ela
-  const childLessons: Record<string, Record<string, boolean>> = {}
-  // childId -> Set de lesson_ids presentes/justificadas
-  const childPresent: Record<string, Record<string, boolean>> = {}
-
-  for (const att of attendances) {
-    if (!att.lesson_id || !lessonExists[att.lesson_id]) continue // aula de outro ano
-    if (att.person_kind === 'guardian') continue // só crianças
-    const childId = att.child_id
-    if (!childId) continue
-
-    if (!childLessons[childId]) childLessons[childId] = {}
-    childLessons[childId][att.lesson_id] = true
-
-    if (att.status === 'present' || att.status === 'justified') {
-      if (!childPresent[childId]) childPresent[childId] = {}
-      childPresent[childId][att.lesson_id] = true
-    }
-  }
-
-  const children: Record<string, ChildAttendancePct> = {}
-  for (const childId of Object.keys(childLessons)) {
-    const totalLessons = Object.keys(childLessons[childId]).length
-    const presentCount = Object.keys(childPresent[childId] || {}).length
-    const pct =
-      totalLessons > 0 ? Math.min(100, Math.round((presentCount / totalLessons) * 1000) / 10) : 0
-    children[childId] = { total_lessons: totalLessons, present: presentCount, pct }
-  }
-
-  return { year, children }
+  return { year, children: aggregateNatalPct(lessons, attendances, { start, end }) }
 }

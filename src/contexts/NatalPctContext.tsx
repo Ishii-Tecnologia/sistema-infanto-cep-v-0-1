@@ -23,9 +23,10 @@ import { fetchNatalAttendancePctLocal } from '@/services/natalPctLocal'
  * recálculo completo que ele executava a cada abertura (v0.0.229/0.234).
  *
  * Mesma regra de cálculo validada (services/natalPctLocal.ts): denominador =
- * aulas com chamada lançada PARA a criança no ano letivo ativo (qualquer
- * sala); presente e justificada contam como presença; "guardian" excluído;
- * criança sem chamada fica fora do mapa (selo "Sem registro de presença").
+ * AULAS NÃO CANCELADAS dentro da vigência do ano letivo ativo (Início→
+ * Encerramento); numerador = registros de presença REAIS (status "present")
+ * da criança nessas aulas; "guardian" excluído; criança sem NENHUM registro
+ * fica fora do mapa (selo "Sem registro de presença").
  *
  * A regra v0.0.229 de recarregar dados ao abrir o diálogo é cumprida pelo
  * refetch no MOUNT da página (dados frescos a cada entrada em /festa-natal).
