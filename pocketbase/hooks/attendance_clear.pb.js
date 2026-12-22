@@ -62,26 +62,51 @@ routerAdd(
 
     let deleted = 0
     app.runInTransaction((txApp) => {
+      // Sem filtro de situação: apaga presentes, ausentes E justificadas da
+      // aula+sala. Lotes de 100 (getFullList estouraria a memória da JSVM em
+      // salas com muitas presenças). Erros NÃO são engolidos: se algo falhar,
+      // a transação inteira é desfeita e a chamada continua como estava.
       for (;;) {
-        // Lotes de 100: apagar tudo de uma vez com getFullList estouraria a
-        // memória da JSVM em salas com muitas presenças (padrão do purge_book_loans).
-        let batch = []
-        try {
-          batch = txApp.findRecordsByFilter(
-            'attendances',
-            'lesson_id = "' + lessonId + '" && classroom = "' + classroom + '"',
-            '',
-            100,
-            0,
-          )
-        } catch (_) {
-          batch = []
-        }
+        const batch = txApp.findRecordsByFilter(
+          'attendances',
+          'lesson_id = "' + lessonId + '" && classroom = "' + classroom + '"',
+          '',
+          100,
+          0,
+        )
         if (batch.length === 0) break
         for (const rec of batch) {
           txApp.delete(rec)
           deleted++
         }
+      }
+
+      // Confere que nada sobrou na aula+sala antes de confirmar.
+      const leftover = txApp.findRecordsByFilter(
+        'attendances',
+        'lesson_id = "' + lessonId + '" && classroom = "' + classroom + '"',
+        '',
+        1,
+        0,
+      )
+      if (leftover.length > 0) {
+        throw new BadRequestError('Não foi possível apagar todas as presenças desta chamada.')
+      }
+
+      // Remove a linha do cache de aulas lançadas explicitamente (não depende
+      // só do hook de delete), para o sábado voltar a "não lançada" e aparecer
+      // como próximo a lançar.
+      let cache = null
+      try {
+        cache = txApp.findFirstRecordByFilter(
+          'launched_lessons_cache',
+          'lesson_id = "' + lessonId + '" && classroom = "' + classroom + '"',
+        )
+      } catch (_) {
+        cache = null
+      }
+      if (cache) {
+        txApp.delete(cache)
       }
     })
 
