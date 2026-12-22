@@ -7,6 +7,7 @@ import {
   classifyClassroomByAge,
 } from '@/lib/academic'
 import { schoolYearService } from '@/services/schoolYear'
+import { AGE_REFERENCE_DATE_KEY, normalizeAgeReferenceDate } from '@/services/natalEligibility'
 
 export const DEFAULT_PEDAGOGICAL_PLANS: PedagogicalPlansMap = {
   A: {
@@ -67,6 +68,8 @@ interface AcademicContextType {
   getClassroomLabel: (id: ClassroomId) => string
   classifyChild: (birthDateStr: string) => ClassroomId
   calculateAge: (birthDateStr: string) => number
+  /** "Data de referência das idades" (dd/mm) configurada em Configurações. */
+  ageRefDate: string
   /** Idade ATUAL (hoje), para exibição nas fichas — diferente do corte de 01/03. */
   calculateCurrentAge: (birthDateStr: string) => number
 }
@@ -102,6 +105,7 @@ const AcademicContext = createContext<AcademicContextType>({
   getClassroomLabel: (id) => `Sala ${id}`,
   classifyChild: () => 'A',
   calculateAge: () => 0,
+  ageRefDate: '01/03',
   calculateCurrentAge: () => 0,
 })
 
@@ -114,6 +118,11 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [pedagogicalPlans, setPedagogicalPlans] =
     useState<PedagogicalPlansMap>(DEFAULT_PEDAGOGICAL_PLANS)
   const [loading, setLoading] = useState(true)
+  // "Data de referência das idades (dd/mm)" (Configurações > Regras e
+  // Parâmetros): define o corte usado no cálculo da idade para sugerir a sala
+  // da criança no cadastro (default 01/03). Vive em
+  // system_settings.age_reference_date, junto das faixas etárias das salas.
+  const [ageRefDate, setAgeRefDate] = useState('01/03')
 
   const reloadSettings = useCallback(async () => {
     try {
@@ -132,6 +141,10 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } else {
         setClassrooms(CLASSROOMS)
       }
+
+      // 1.0.2 "Data de referência das idades (dd/mm)" — o corte da idade que
+      // alimenta a sugestão de sala no cadastro da criança (default 01/03).
+      setAgeRefDate(normalizeAgeReferenceDate(data[AGE_REFERENCE_DATE_KEY]))
 
       // 1.1 Planos Pedagógicos
       if (data.pedagogical_plans && typeof data.pedagogical_plans === 'object') {
@@ -347,21 +360,24 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const calculateAge = useCallback(
     (birthDateStr: string): number => {
       if (!birthDateStr) return 0
-      const baseDate = schoolYear?.ageBaseDate || `${schoolYear?.year || CURRENT_YEAR}-03-01`
-      const [y, m, d] = baseDate.split('-').map(Number)
+      // Corte = "Data de referência das idades (dd/mm)" configurada em
+      // Configurações (system_settings.age_reference_date, default 01/03),
+      // aplicada ao ano do Ano Letivo Ativo.
+      const [dd, mm] = ageRefDate.split('/').map(Number)
+      const year = schoolYear?.year || CURRENT_YEAR
       return calculateAgeOnCutoffDate(
         birthDateStr,
-        y || schoolYear?.year || CURRENT_YEAR,
-        (m || 3) - 1,
-        d || 1,
+        year,
+        (Number.isFinite(mm) && mm >= 1 ? mm : 3) - 1,
+        Number.isFinite(dd) && dd >= 1 ? dd : 1,
       )
     },
-    [schoolYear],
+    [ageRefDate, schoolYear],
   )
 
   // Idade ATUAL (hoje, fuso local) — usada para EXIBIR a idade nas fichas/listas
-  // de Famílias e Alunos. Diferente de calculateAge (corte de 01/03), que só
-  // alimenta a classificação de sala e NÃO foi alterado.
+  // de Famílias e Alunos. Diferente de calculateAge (data de referência das
+  // idades), que só alimenta a classificação de sala.
   const calculateCurrentAgeFn = useCallback((birthDateStr: string): number => {
     return calculateCurrentAge(birthDateStr)
   }, [])
@@ -394,6 +410,7 @@ export const AcademicProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         getClassroomLabel,
         classifyChild,
         calculateAge,
+        ageRefDate,
         calculateCurrentAge: calculateCurrentAgeFn,
       }}
     >

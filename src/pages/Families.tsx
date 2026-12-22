@@ -156,6 +156,7 @@ export default function FamiliesPage() {
     loading: academicLoading,
     classifyChild,
     calculateAge,
+    ageRefDate,
     calculateCurrentAge,
   } = useAcademic()
   // Lista PAGINADA (server-side): só as famílias da página atual + contagem
@@ -1016,7 +1017,8 @@ export default function FamiliesPage() {
                     : fam.children || []
                   ).map((c) => {
                     const age = calculateCurrentAge(c.birth_date)
-                    // Badge de sala continua na idade de corte (01/03), como na classificação
+                    // Badge de sala na idade da "Data de referência das idades"
+                    // (corte da classificação), como no wizard.
                     const ageAtCutoff = calculateAge(c.birth_date)
                     const badge = getChildClassroomBadge(
                       c.classroom,
@@ -1327,7 +1329,8 @@ export default function FamiliesPage() {
                       : selectedFamily.children || []
                     ).map((c) => {
                       const age = calculateCurrentAge(c.birth_date)
-                      // Badge de sala continua na idade de corte (01/03), como na classificação
+                      // Badge de sala na idade da "Data de referência das idades"
+                      // (corte da classificação), como no wizard.
                       const ageAtCutoff = calculateAge(c.birth_date)
                       const badge = getChildClassroomBadge(
                         c.classroom,
@@ -1387,7 +1390,7 @@ export default function FamiliesPage() {
                                 </p>
                                 <p className="text-muted-foreground text-[11px]">
                                   Nasc: {formatDate(c.birth_date)} ({age} anos; {ageAtCutoff} em
-                                  01/03/{academicLoading ? '...' : schoolYear.year})
+                                  {ageRefDate}/{academicLoading ? '...' : schoolYear.year})
                                 </p>
                               </div>
                             </div>
@@ -1794,12 +1797,13 @@ export default function FamiliesPage() {
               <div className="space-y-4">
                 <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 p-2.5 rounded-lg text-xs text-amber-900 dark:text-amber-200">
                   <strong>Classificação Automática:</strong> A sala é calculada imediatamente a
-                  partir da idade completa em 1º de março do ano letivo (
-                  {academicLoading ? '...' : schoolYear.year}) e das faixas configuradas.
+                  partir da idade completa na Data de referência das idades ({ageRefDate}
+                  {academicLoading ? '...' : `/${schoolYear.year}`}) e das faixas configuradas.
                 </div>
 
                 {wizardChildren.map((child, index) => {
-                  // Idade exibida = idade ATUAL (hoje); a de corte (01/03) alimenta só o badge
+                  // Idade exibida = idade ATUAL (hoje); a da "Data de referência das
+                  // idades" alimenta só o badge (é o corte da classificação).
                   const calculatedAge = calculateCurrentAge(child.birth_date)
                   const ageAtCutoff = calculateAge(child.birth_date)
                   const badge = getChildClassroomBadge(
@@ -2033,7 +2037,8 @@ export default function FamiliesPage() {
                   <div className="space-y-1.5">
                     {wizardChildren.map((c, i) => {
                       const age = calculateCurrentAge(c.birth_date)
-                      // Badge de sala continua na idade de corte (01/03), como na classificação
+                      // Badge de sala na idade da "Data de referência das idades"
+                      // (corte da classificação), como no wizard.
                       const ageAtCutoff = calculateAge(c.birth_date)
                       const badge = getChildClassroomBadge(
                         c.classroom,
