@@ -17,11 +17,15 @@ export const FESTA_NATAL_MIN_PRESENCE_PCT_KEY = 'festa_natal_min_presence_pct'
 export const FESTA_NATAL_MIN_PRESENCE_PCT_DEFAULT = 70
 
 export interface ChildAttendancePct {
-  /** Aulas com chamada lançada para a criança no ano ativo (qualquer sala). */
+  /** Aulas NÃO canceladas dentro da vigência do ano ativo (denominador). */
   total_lessons: number
-  /** Presenças (present + justified) da criança nessas aulas. */
+  /** Presenças (status "present") registradas para a criança nessas aulas. */
   present: number
-  /** Percentual 0–100 (1 casa). */
+  /** Faltas (status "absent") registradas. */
+  absent: number
+  /** Faltas justificadas (status "justified") — não somam presença. */
+  justified: number
+  /** Percentual 0–100 (1 casa) = present / total_lessons. */
   pct: number
 }
 
