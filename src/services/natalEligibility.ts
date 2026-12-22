@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { calculateAgeOnCutoffDate } from '@/lib/academic'
+import { Child } from '@/types'
 
 /**
  * Percentual de presença por criança no ano letivo ATIVO — Festa de Natal.
@@ -55,6 +56,71 @@ export function normalizeMinPresencePct(value: unknown): number {
 export function isChildEligible(pct: number | undefined, minPct: number): boolean {
   if (pct === undefined) return true // sem dado de presença: não bloqueia
   return pct >= minPct
+}
+
+/** Situação de elegibilidade da criança no ano letivo ATIVO (sem a liberação). */
+export type NatalSituacaoKind = 'isenta' | 'atende' | 'nao_elegivel'
+
+export interface NatalChildSituacao {
+  /** Idade no corte do ano ativo (calculateAgeOnCutoffDate); null sem nascimento. */
+  idade: number | null
+  /** % de presença no ano letivo ativo (null = sem registro). */
+  pct: number | null
+  situacao: NatalSituacaoKind
+  /** Rótulo do motivo da situação (frequência X% ≥/≥ mínimo de Y% etc.). */
+  motivo: string
+}
+
+/**
+ * REGRA ÚNICA da situação de elegibilidade de UMA criança no ano letivo ATIVO
+ * (a mesma do modal "Crianças cadastradas — elegibilidade à sacolinha"):
+ *  - "isenta": idade no corte do ano ativo (ageRef, default 01/03) MENOR que a
+ *    "Idade Mín." da Sala A — elegível sem filtro de frequência;
+ *  - "atende": % de presença no ano ativo >= mínimo configurado (ainda exige
+ *    liberação para receber);
+ *  - "nao_elegivel": sem registro de presença ou % abaixo do mínimo.
+ * Fonte única usada pelo modal de Elegibilidade (NatalChildListDialog) e pela
+ * Lista de Entrega por criança (NatalDeliveryList) — não duplicar a regra.
+ */
+export function computeNatalChildSituacao(
+  child: Pick<Child, 'id' | 'birth_date'>,
+  ageRef: { dd: number; mm: number },
+  year: number,
+  salaAMinAge: number,
+  minPct: number,
+  pctByChild: Record<string, { pct: number } | undefined>,
+): NatalChildSituacao {
+  let idade: number | null = null
+  let isenta = false
+
+  if (child.birth_date) {
+    idade = calculateAgeOnCutoffDate(child.birth_date, year || undefined, ageRef.mm - 1, ageRef.dd)
+    // Idade inferior à "Idade Mín." da Sala A (faixas configuradas em
+    // Configurações) => "Isenta por idade": elegível sem filtro de frequência.
+    isenta = salaAMinAge > 0 && idade < salaAMinAge
+  }
+
+  const pctEntry = pctByChild[child.id]
+  const pct = pctEntry ? pctEntry.pct : null
+  // TODAS as demais crianças passam pelo filtro do % de presença configurado:
+  // sem registro de presença NÃO é elegível e % abaixo do mínimo também não;
+  // % >= mínimo mostra que atende, mas ainda exige liberação (justificativa).
+  const situacao: NatalSituacaoKind = isenta
+    ? 'isenta'
+    : pct === null
+      ? 'nao_elegivel'
+      : pct >= minPct
+        ? 'atende'
+        : 'nao_elegivel'
+  const motivo = isenta
+    ? `Isenta por idade (idade mín. da Sala A: ${salaAMinAge} anos) — elegível`
+    : pct === null
+      ? 'Sem registro de presença no ano letivo ativo'
+      : pct >= minPct
+        ? `Frequência ${pct}% ≥ mínimo de ${minPct}% — requer liberação para receber`
+        : `Frequência ${pct}% < mínimo de ${minPct}%`
+
+  return { idade, pct, situacao, motivo }
 }
 
 /**

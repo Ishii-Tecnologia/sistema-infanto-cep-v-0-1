@@ -23,7 +23,12 @@ import {
 import { CalendarDays, ListChecks, Users, Baby, Gift, Loader2, Eye } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { Child, CLASSROOMS, Family } from '@/types'
-import { calculateAgeOnCutoffDate, getClassroomBadge } from '@/lib/academic'
+import { getClassroomBadge } from '@/lib/academic'
+import {
+  computeNatalChildSituacao,
+  NatalSituacaoKind,
+  NatalChildSituacao,
+} from '@/services/natalEligibility'
 import { cn } from '@/lib/utils'
 import { useNatalPct } from '@/contexts/NatalPctContext'
 import { useAcademic } from '@/contexts/AcademicContext'
@@ -73,68 +78,16 @@ interface NatalChildListDialogProps {
   onEntregasChanged: (entregas: NatalEntregaCrianca[]) => void
 }
 
-type SituacaoKind = 'isenta' | 'atende' | 'nao_elegivel'
-
-interface ChildListRow {
-  child: Child
-  family: Family
-  idade: number | null
-  /** % de presença no ano letivo ativo (null = sem registro). */
-  pct: number | null
-  /** Situação da elegibilidade DENTRO do ano letivo ativo (sem a liberação). */
-  situacao: SituacaoKind
-  /** Rótulo do motivo da situação (frequência X% ≥/≥ mínimo de Y% etc.). */
-  motivo: string
-}
-
 /**
  * Linha única de criança: idade no corte do ano ativo + situação de elegibilidade.
- * Idade de REFERÊNCIA (corte do ano letivo ativo — calculateAgeOnCutoffDate,
- * o calculateAge com corte 01/03), NÃO a idade de exibição calculateCurrentAge.
+ * A regra ÚNICA mora em services/natalEligibility.ts (computeNatalChildSituacao)
+ * — compartilhada com a Lista de Entrega por criança (NatalDeliveryList), que
+ * exibe a MESMA situação do ano letivo ativo ao lado de cada criança.
  */
-function buildChildRow(
-  child: Child,
-  family: Family,
-  ageRef: { dd: number; mm: number },
-  year: number,
-  salaAMinAge: number,
-  minPct: number,
-  pctByChild: Record<string, { pct: number } | undefined>,
-): ChildListRow {
-  let idade: number | null = null
-  let isenta = false
-
-  if (child.birth_date) {
-    idade = calculateAgeOnCutoffDate(child.birth_date, year || undefined, ageRef.mm - 1, ageRef.dd)
-    // Idade inferior à "Idade Mín." da Sala A (faixas configuradas em
-    // Configurações) => "Isenta por idade": elegível sem filtro de frequência.
-    isenta = salaAMinAge > 0 && idade < salaAMinAge
-  }
-
-  const pctEntry = pctByChild[child.id]
-  const pct = pctEntry ? pctEntry.pct : null
-  // TODAS as demais crianças passam pelo filtro do % de presença configurado:
-  // sem registro de presença NÃO é elegível (regra antiga removida) e % abaixo
-  // do mínimo também não; % >= mínimo mostra que atende, mas ainda exige
-  // liberação (justificativa) para receber a sacolinha.
-  const situacao: SituacaoKind = isenta
-    ? 'isenta'
-    : pct === null
-      ? 'nao_elegivel'
-      : pct >= minPct
-        ? 'atende'
-        : 'nao_elegivel'
-  const motivo = isenta
-    ? `Isenta por idade (idade mín. da Sala A: ${salaAMinAge} anos) — elegível`
-    : pct === null
-      ? 'Sem registro de presença no ano letivo ativo'
-      : pct >= minPct
-        ? `Frequência ${pct}% ≥ mínimo de ${minPct}% — requer liberação para receber`
-        : `Frequência ${pct}% < mínimo de ${minPct}%`
-
-  return { child, family, idade, pct, situacao, motivo }
+interface ChildListRow extends NatalChildSituacao {
+  child: Child
+  family: Family
 }
-
 export function NatalChildListDialog({
   families,
   entregas: entregasProp,
@@ -187,7 +140,17 @@ export function NatalChildListDialog({
     for (const family of families) {
       for (const child of family.children || []) {
         if (child.active === false) continue
-        result.push(buildChildRow(child, family, ageRef, year, salaAMinAge, minPct, pctByChild))
+        // Situação de elegibilidade do ano letivo ATIVO — regra ÚNICA em
+        // services/natalEligibility.ts (compartilhada com a Lista de Entrega).
+        const situacao = computeNatalChildSituacao(
+          child,
+          ageRef,
+          year,
+          salaAMinAge,
+          minPct,
+          pctByChild,
+        )
+        result.push({ child, family, ...situacao })
       }
     }
     const roomOrder = new Map(CLASSROOMS.map((room, index) => [room.id as string, index]))

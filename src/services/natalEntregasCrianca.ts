@@ -46,6 +46,8 @@ export const natalEntregasCriancaService = {
     present: boolean
     receiverName?: string
     deliveredAt?: Date
+    /** Preserva a justificativa da liberação ao recriar o registro (delete+create). */
+    justificativa?: string
   }): Promise<NatalEntregaCrianca> {
     const payload: Record<string, unknown> = {
       child_id: input.childId,
@@ -53,6 +55,7 @@ export const natalEntregasCriancaService = {
       present: Boolean(input.present),
       receiver_name: (input.receiverName || '').trim(),
       delivered_at: (input.deliveredAt ?? new Date()).toISOString(),
+      justificativa: (input.justificativa || '').trim(),
       created_by: pb.authStore.record?.id,
     }
     return pb.collection('natal_entregas_criancas').create<NatalEntregaCrianca>(payload)
@@ -77,6 +80,17 @@ export function friendlyEntregaCriancaError(err: unknown): string {
  */
 export function deliveredChildIds(entregas: NatalEntregaCrianca[]): Set<string> {
   return new Set(entregas.map((e) => e.child_id))
+}
+
+/**
+ * Registro representa uma ENTREGA efetivada (e não apenas a liberação):
+ * presente em pessoa (present=true) OU recebida por outro informado
+ * (receiver_name preenchido). Registro de LIBERAÇÃO (coluna "Liberação" do
+ * modal de Elegibilidade) nasce com present=false e receiver_name='' — não é
+ * entrega. Usado pelos contadores/selos da Lista de Entrega por criança.
+ */
+export function isEntregaEfetivada(e: NatalEntregaCrianca): boolean {
+  return e.present === true || !!e.receiver_name?.trim()
 }
 
 /**

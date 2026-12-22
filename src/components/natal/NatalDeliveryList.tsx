@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Baby, Check, Gift, Lock, Search, X } from 'lucide-react'
+import { Baby, Check, Gift, Lock, Search, Users, X, CalendarDays } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -16,7 +16,15 @@ import { calculateCurrentAge } from '@/lib/academic'
 import { normalizeSearchText } from '@/lib/familySearch'
 import { photoDisplayUrl } from '@/services/photos'
 import { ImageLightbox } from '@/components/ImageLightbox'
-import { NatalEntregaCrianca, natalEntregasCriancaService } from '@/services/natalEntregasCrianca'
+import {
+  NatalEntregaCrianca,
+  isEntregaEfetivada,
+  natalEntregasCriancaService,
+} from '@/services/natalEntregasCrianca'
+import { computeNatalChildSituacao } from '@/services/natalEligibility'
+import { entregaNoAnoAtivo, fetchVigenciaAnoAtivo, EntregaVigencia } from '@/services/natalEntregas'
+import { useNatalPct } from '@/contexts/NatalPctContext'
+import { useAcademic } from '@/contexts/AcademicContext'
 import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 
@@ -34,7 +42,14 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *   de Elegibilidade (checkbox "Liberar recebimento"). Crianças não liberadas
  *   NÃO aparecem, nem no Pré nem nas salas. O que manda é a Liberação, não a
  *   Situação do modal (isenta, atende à frequência ou não elegível: qualquer
- *   uma liberada entra na lista).
+ *   uma liberada entra na lista);
+ * - v0.0.362: cada criança exibe a SITUAÇÃO DE ELEGIBILIDADE do ano letivo
+ *   ATIVO — MESMA regra do modal de Elegibilidade (computeNatalChildSituacao,
+ *   services/natalEligibility.ts): Elegível (isenta por idade) / Atende à
+ *   frequência / Não elegível; liberada com justificativa = "Elegível
+ *   justificado". TODAS as marcações de entrega seguem a vigência do ano
+ *   letivo ativo (entregaNoAnoAtivo — regra única em services/natalEntregas.ts):
+ *   entregas de anos anteriores não aparecem nem contam nos contadores.
  *
  * Visualizar é aberto a todos (padrão /festa-natal); MARCAR é restrito ao
  * mesmo padrão de permissão do lançamento por família (canLaunch).
@@ -86,8 +101,13 @@ export function NatalDeliveryList({
   onEntregasChanged,
 }: NatalDeliveryListProps) {
   const { toast } = useToast()
-  // Mapa child_id -> marcação atual (recalculado quando a lista muda)
-  const [entregaByChild, setEntregaByChild] = useState<Map<string, NatalEntregaCrianca>>(new Map())
+  // Cache da página /festa-natal: ano letivo ativo, mínimo de presença e data
+  // de corte das idades — a MESMA fonte do modal de Elegibilidade.
+  const { pctByChild, year, minPct, ageRef } = useNatalPct()
+  // Idade Mín. da Sala A — faixas etárias configuradas em Configurações
+  // (mesma fonte do modal de Elegibilidade: AcademicContext, derivado sem estado).
+  const { classrooms } = useAcademic()
+  const salaAMinAge = classrooms.find((c) => c.id === 'A')?.minAge ?? CLASSROOMS[0].minAge
   const [savingChildId, setSavingChildId] = useState<string | null>(null)
   // Criança cuja marcação está aberta para edição do nome de quem recebeu
   const [editingChildId, setEditingChildId] = useState<string | null>(null)
@@ -102,6 +122,19 @@ export function NatalDeliveryList({
     title: string
     description?: string
   } | null>(null)
+  // Intervalo do ano letivo ATIVO (regra única em services/natalEntregas.ts):
+  // filtra TODAS as marcações exibidas/contadas no modal — entregas de anos
+  // anteriores (fora do intervalo Início→Encerramento) ficam de fora.
+  const [activeRange, setActiveRange] = useState<EntregaVigencia>({ start: '', end: '' })
+  useEffect(() => {
+    let cancelled = false
+    fetchVigenciaAnoAtivo().then((vigencia) => {
+      if (!cancelled) setActiveRange(vigencia)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   /** Abre o lightbox com a foto ampliada da criança (arquivo novo ou Base64 legado). */
   const openChildPhotoLightbox = (child: Family['children'][number], family: Family) => {
@@ -115,23 +148,38 @@ export function NatalDeliveryList({
     })
   }
 
-  useEffect(() => {
+  /**
+   * Marcações VÁLIDAS para o ano letivo ATIVO (v0.0.362, regra única
+   * entregaNoAnoAtivo): só elas aparecem como liberação/entrega e contam nos
+   * contadores. O registro de liberação antigo tem delivered_at na data da
+   * liberação — a vigência é pela DATA do registro (mesma regra da página).
+   */
+  const entregasAno = useMemo(
+    () => entregas.filter((e) => entregaNoAnoAtivo(e.delivered_at, activeRange, year)),
+    [entregas, activeRange, year],
+  )
+
+  // Mapa child_id -> marcação atual do ANO ATIVO (entregasAno): marcações de
+  // anos anteriores não são exibidas nem permitem "desmarcar" aqui.
+  const entregaByChild = useMemo(() => {
     const map = new Map<string, NatalEntregaCrianca>()
-    for (const e of entregas) map.set(e.child_id, e)
-    setEntregaByChild(map)
-  }, [entregas])
+    for (const e of entregasAno) map.set(e.child_id, e)
+    return map
+  }, [entregasAno])
 
   /**
    * Agrupa SOMENTE as crianças LIBERADAS (v0.0.356) por sala/Pré, em ordem
    * alfabética dentro de cada grupo. Ordem de exibição: "Pré" primeiro,
-   * depois Sala A..D.
+   * depois Sala A..D. Liberação e situação avaliadas SOMENTE dentro da
+   * vigência do ano letivo ativo (entregasAno).
    */
   const groups = useMemo(() => {
     const pre: Array<{ child: Family['children'][number]; family: Family }> = []
     const bySala = new Map<string, Array<{ child: Family['children'][number]; family: Family }>>()
     // v0.0.356: só entram as crianças com registro de liberação
-    // (checkbox "Liberar recebimento" do modal de Elegibilidade).
-    const liberadas = new Set(entregas.map((e) => e.child_id))
+    // (checkbox "Liberar recebimento" do modal de Elegibilidade), DENTRO da
+    // vigência do ano letivo ativo.
+    const liberadas = new Set(entregasAno.map((e) => e.child_id))
     for (const family of families) {
       for (const child of family.children || []) {
         if (!liberadas.has(child.id)) continue
@@ -162,11 +210,14 @@ export function NatalDeliveryList({
       (a, b) => (orderMap.get(a) ?? 99) - (orderMap.get(b) ?? 99) || a.localeCompare(b),
     )
     return { pre, salas, bySala }
-  }, [families, entregas])
+  }, [families, entregasAno])
 
   const totalChildren =
     groups.pre.length + groups.salas.reduce((s, k) => s + groups.bySala.get(k)!.length, 0)
-  const totalDelivered = entregaByChild.size
+  // Contador "X de Y": SOMENTE entregas EFETIVADAS dentro da vigência do ano
+  // letivo ativo — registro de liberação (present=false, sem receiver_name) não
+  // é entrega e não conta.
+  const totalDelivered = useMemo(() => entregasAno.filter(isEntregaEfetivada).length, [entregasAno])
 
   const toggleDelivery = async (
     child: Family['children'][number],
@@ -176,13 +227,14 @@ export function NatalDeliveryList({
     if (!canLaunch || savingChildId) return
     setSavingChildId(child.id)
     try {
-      if (current) {
+      if (current && isEntregaEfetivada(current)) {
         // Desmarcar a entrega: o registro é único por criança e guarda TAMBÉM
         // a liberação ("Liberação" do modal de Elegibilidade, migração 0056).
         // Excluir sem recriar apagaria a liberação e a criança sairia da
         // lista; com updateRule null não há como limpar o entregue via update.
-        // Preserva a liberação: recria o registro sem entrega (present=false),
-        // sem receiver_name e mantendo a data original (delivered_at).
+        // Preserva a liberação E a justificativa: recria o registro sem entrega
+        // (present=false), sem receiver_name e mantendo a data original
+        // (delivered_at) — a liberação volta a valer, só a entrega sai.
         await natalEntregasCriancaService.delete(current.id)
         await natalEntregasCriancaService.create({
           childId: child.id,
@@ -190,14 +242,22 @@ export function NatalDeliveryList({
           present: false,
           receiverName: '',
           deliveredAt: new Date(current.delivered_at),
+          justificativa: current.justificativa,
         })
       } else {
-        // Marcar entrega: a criança liberada já tem registro (a liberação) —
-        // create novo é bloqueado pelo índice único por criança. A própria
-        // presença do registro É a entrega (critério v0.0.301).
-        onEntregasChanged()
-        setSavingChildId(null)
-        return
+        // Marcar entrega (v0.0.362): a criança da lista já tem registro (a
+        // liberação, quando existir) — delete + create com present=true,
+        // PRESERVANDO a justificativa da liberação (migração 0056). A data da
+        // marcação (delivered_at = agora) é o que a regra de vigência
+        // (entregaNoAnoAtivo) usa para associar a entrega ao ano letivo ativo.
+        if (current) await natalEntregasCriancaService.delete(current.id)
+        await natalEntregasCriancaService.create({
+          childId: child.id,
+          familyId: family.id,
+          present: true,
+          receiverName: '',
+          justificativa: current?.justificativa,
+        })
       }
       setEditingChildId(null)
       setEditingName('')
@@ -234,11 +294,13 @@ export function NatalDeliveryList({
       // Marcações são imutáveis (updateRule null): recria com o nome informado,
       // PRESERVANDO a liberação (justificativa) que veio no registro atual —
       // delete + create perderia a justificativa gravada no modal de
-      // Elegibilidade (migração 0056).
+      // Elegibilidade (migração 0056). delivered_at = agora (a entrega é agora;
+      // a vigência do ano ativo avalia por essa data).
       if (current) await natalEntregasCriancaService.delete(current.id)
       await natalEntregasCriancaService.create({
         childId: pair.child.id,
         familyId: pair.family.id,
+        justificativa: current?.justificativa,
         present: false,
         receiverName: name,
       })
@@ -273,6 +335,10 @@ export function NatalDeliveryList({
     const photoUrl = photoDisplayUrl(child, '100x100')
     const fullPhotoUrl = photoDisplayUrl(child)
     const isPre = age < PRE_MAX_AGE
+    // Situação de elegibilidade do ano letivo ATIVO — MESMA regra do modal de
+    // Elegibilidade (computeNatalChildSituacao, services/natalEligibility.ts).
+    const sit = computeNatalChildSituacao(child, ageRef, year, salaAMinAge, minPct, pctByChild)
+    const liberada = entregasAno.find((e) => e.child_id === child.id) ?? null
 
     return (
       <li
@@ -324,11 +390,37 @@ export function NatalDeliveryList({
               ? ` — recebido por ${entrega.receiver_name}`
               : ''}
           </p>
+          {/* Situação de elegibilidade do ano ativo (mesma do modal de
+              Elegibilidade) — badge + motivo em linha própria. */}
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+            {sit.situacao === 'isenta' ? (
+              <Badge className="gap-1 bg-emerald-600 text-white text-[10px]">Elegível</Badge>
+            ) : sit.situacao === 'atende' ? (
+              <Badge variant="secondary" className="gap-1 text-[10px]">
+                Atende à frequência
+              </Badge>
+            ) : (
+              <Badge variant="destructive" className="gap-1 text-[10px]">
+                Não elegível
+              </Badge>
+            )}
+            {/* Liberação com justificativa = "Elegível justificado" (mesmo
+                rótulo da ficha da família). */}
+            {liberada?.justificativa ? (
+              <Badge
+                variant="outline"
+                className="gap-1 text-[10px] border-emerald-300 text-emerald-700 dark:border-emerald-900 dark:text-emerald-300"
+              >
+                Elegível justificado
+              </Badge>
+            ) : null}
+            <span className="text-[10px] text-muted-foreground">{sit.motivo}</span>
+          </div>
         </div>
 
         {canLaunch ? (
           <div className="flex items-center gap-2 shrink-0">
-            {entrega ? (
+            {entrega && isEntregaEfetivada(entrega) ? (
               <>
                 <Badge
                   variant="outline"
@@ -368,11 +460,15 @@ export function NatalDeliveryList({
               </>
             ) : (
               <>
+                {/* Ainda não entregue: criança só LIBERADA (registro presente=false,
+                    sem receiver_name) ou sem nenhum registro — ambos caem aqui.
+                    toggleDelivery grava entregas com delivered_at = agora, que é o
+                    que associa a entrega ao ano letivo ativo (vigência). */}
                 <Button
                   type="button"
                   size="sm"
                   disabled={saving}
-                  onClick={() => toggleDelivery(child, family, null)}
+                  onClick={() => toggleDelivery(child, family, entrega)}
                   className="bg-emerald-600 hover:bg-emerald-700 text-white"
                   aria-label={`Marcar entrega da sacolinha de ${child.name}`}
                 >
@@ -396,7 +492,7 @@ export function NatalDeliveryList({
           </div>
         ) : (
           <div className="shrink-0">
-            {entrega ? (
+            {entrega && isEntregaEfetivada(entrega) ? (
               <Badge
                 variant="outline"
                 className={
@@ -506,18 +602,38 @@ export function NatalDeliveryList({
       <Dialog open onOpenChange={(o) => !o && onClose()}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2">
               <Gift className="h-5 w-5 text-rose-600" />
               Lista de Entrega de Sacolinhas — por criança
+              {/* Ano letivo ativo AO LADO DO TÍTULO — mesmo padrão do modal de
+                  Elegibilidade e da ficha da família (pedido do usuário). */}
+              <Badge variant="outline" className="gap-1.5 text-sm">
+                <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                {year || '—'}
+              </Badge>
             </DialogTitle>
             <DialogDescription>
-              Só aparecem aqui as crianças liberadas na Elegibilidade (coluna "Liberação").{' '}
-              {totalDelivered} de {totalChildren} já com a sacolinha marcada como entregue.{' '}
+              Só aparecem aqui as crianças liberadas na Elegibilidade (coluna "Liberação"), com a
+              situação do ano letivo ativo. {totalDelivered} de {totalChildren} já com a sacolinha
+              marcada como entregue (vigência do ano {year || '—'}).{' '}
               {canLaunch
                 ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
                 : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
             </DialogDescription>
           </DialogHeader>
+
+          {/* Contadores do modal — SOMENTE entregas efetivadas dentro da
+              vigência do ano letivo ativo (liberação não é entrega). */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="gap-1.5 text-xs">
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              {totalChildren} {totalChildren === 1 ? 'criança liberada' : 'crianças liberadas'}
+            </Badge>
+            <Badge variant="outline" className="gap-1.5 text-xs">
+              <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+              {totalDelivered}/{totalChildren} sacolinhas entregues
+            </Badge>
+          </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="natal-busca-crianca" className="text-xs">
