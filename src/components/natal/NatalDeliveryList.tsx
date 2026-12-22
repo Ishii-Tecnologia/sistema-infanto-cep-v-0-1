@@ -40,9 +40,15 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  * - v0.0.356: a lista mostra SOMENTE as crianças LIBERADAS — isto é, com
  *   registro em natal_entregas_criancas feito na coluna "Liberação" do modal
  *   de Elegibilidade (checkbox "Liberar recebimento"). Crianças não liberadas
- *   NÃO aparecem, nem no Pré nem nas salas. O que manda é a Liberação, não a
- *   Situação do modal (isenta, atende à frequência ou não elegível: qualquer
- *   uma liberada entra na lista);
+ *   NÃO aparecem, nem no Pré nem nas salas;
+ * - v0.0.366: CRUZAMENTO das duas condições — a criança entra na lista quando
+ *   está ELEGÍVEL pela situação do ano letivo ativo (isenta por idade =>
+ *   "Elegível", OU atinge o % de presença mínimo => "Atende à frequência")
+ *   E está liberada ("Liberar recebimento" + justificativa no modal de
+ *   Elegibilidade). Exceção: liberação COM justificativa ("Elegível
+ *   justificado") continua valendo mesmo para quem não é elegível pela
+ *   situação — é exatamente essa liberação manual. Não elegível SEM liberação
+ *   nunca aparece;
  * - v0.0.362: cada criança exibe a SITUAÇÃO DE ELEGIBILIDADE do ano letivo
  *   ATIVO — MESMA regra do modal de Elegibilidade (computeNatalChildSituacao,
  *   services/natalEligibility.ts): Elegível (isenta por idade) / Atende à
@@ -168,21 +174,36 @@ export function NatalDeliveryList({
   }, [entregasAno])
 
   /**
-   * Agrupa SOMENTE as crianças LIBERADAS (v0.0.356) por sala/Pré, em ordem
-   * alfabética dentro de cada grupo. Ordem de exibição: "Pré" primeiro,
-   * depois Sala A..D. Liberação e situação avaliadas SOMENTE dentro da
-   * vigência do ano letivo ativo (entregasAno).
+   * Agrupa as crianças que ENTRAM na lista por sala/Pré, em ordem alfabética
+   * dentro de cada grupo. Ordem de exibição: "Pré" primeiro, depois Sala A..D.
+   * Liberação e situação avaliadas SOMENTE dentro da vigência do ano letivo
+   * ativo (entregasAno).
+   *
+   * v0.0.366 — CRUZAMENTO das duas condições (pedido do usuário): entram as
+   * crianças LIBERADAS (registro em natal_entregas_criancas, checkbox
+   * "Liberar recebimento" do modal de Elegibilidade) que TAMBÉM são ELEGÍVEIS
+   * pela situação do ano ativo (isenta por idade => "Elegível" OU atinge o %
+   * mínimo => "Atende à frequência"). Exceção: liberação COM justificativa
+   * ("Elegível justificado") vale mesmo para quem não é elegível pela situação
+   * — o selo justificado existe exatamente para essa liberação manual. Não
+   * elegível SEM liberação nunca aparece.
    */
   const groups = useMemo(() => {
     const pre: Array<{ child: Family['children'][number]; family: Family }> = []
     const bySala = new Map<string, Array<{ child: Family['children'][number]; family: Family }>>()
-    // v0.0.356: só entram as crianças com registro de liberação
-    // (checkbox "Liberar recebimento" do modal de Elegibilidade), DENTRO da
-    // vigência do ano letivo ativo.
-    const liberadas = new Set(entregasAno.map((e) => e.child_id))
+    // Liberações do ano ativo (child_id -> registro): a existência do registro
+    // basta como liberação — o checkbox só grava com justificativa confirmada.
+    const liberacaoByChild = new Map(entregasAno.map((e) => [e.child_id, e]))
     for (const family of families) {
       for (const child of family.children || []) {
-        if (!liberadas.has(child.id)) continue
+        const liberacao = liberacaoByChild.get(child.id)
+        if (!liberacao) continue
+        // CRUZAMENTO: precisa ser ELEGÍVEL pela situação OU ter liberação com
+        // justificativa (regra única computeNatalChildSituacao — a mesma do
+        // modal de Elegibilidade).
+        const sit = computeNatalChildSituacao(child, ageRef, year, salaAMinAge, minPct, pctByChild)
+        const elegivelPelaSituacao = sit.situacao === 'isenta' || sit.situacao === 'atende'
+        if (!elegivelPelaSituacao && !liberacao.justificativa?.trim()) continue
         const age = calculateCurrentAge(child.birth_date || '')
         const key = age < PRE_MAX_AGE ? 'pre' : String(child.classroom || 'pre')
         if (key === 'pre') {
@@ -210,7 +231,7 @@ export function NatalDeliveryList({
       (a, b) => (orderMap.get(a) ?? 99) - (orderMap.get(b) ?? 99) || a.localeCompare(b),
     )
     return { pre, salas, bySala }
-  }, [families, entregasAno])
+  }, [families, entregasAno, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   const totalChildren =
     groups.pre.length + groups.salas.reduce((s, k) => s + groups.bySala.get(k)!.length, 0)
@@ -613,9 +634,11 @@ export function NatalDeliveryList({
               </Badge>
             </DialogTitle>
             <DialogDescription>
-              Só aparecem aqui as crianças liberadas na Elegibilidade (coluna "Liberação"), com a
-              situação do ano letivo ativo. {totalDelivered} de {totalChildren} já com a sacolinha
-              marcada como entregue (vigência do ano {year || '—'}).{' '}
+              Só aparecem aqui as crianças ELEGÍVEIS pela situação do ano letivo ativo (isenta por
+              idade ou frequência ≥ mínimo) que também foram liberadas na Elegibilidade (coluna
+              "Liberação") — ou liberadas com justificativa ("Elegível justificado").{' '}
+              {totalDelivered} de {totalChildren} já com a sacolinha marcada como entregue (vigência
+              do ano {year || '—'}).{' '}
               {canLaunch
                 ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
                 : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
