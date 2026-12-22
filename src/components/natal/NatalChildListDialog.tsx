@@ -20,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { CalendarDays, ListChecks, Users, Baby, Gift, Loader2, Eye } from 'lucide-react'
+import { Search, CalendarDays, ListChecks, Users, Baby, Gift, Loader2, Eye } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { Child, CLASSROOMS, Family } from '@/types'
 import { getClassroomBadge } from '@/lib/academic'
@@ -39,6 +39,7 @@ import {
 } from '@/services/natalEntregasLista'
 import { NatalEntregaCrianca } from '@/services/natalEntregasCrianca'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { normalizeSearchText } from '@/lib/familySearch'
 
 /**
  * Lista de elegibilidade das crianças à sacolinha de Natal, aberta a partir do
@@ -88,6 +89,52 @@ interface ChildListRow extends NatalChildSituacao {
   child: Child
   family: Family
 }
+
+/**
+ * Agrupa as linhas por sala (v0.0.355, pedido do usuário): um bloco por
+ * Sala A..D (na ordem de CLASSROOMS), cada um em ordem alfabética dentro de
+ * si — a ordem vem de `rows`, já ordenada por sala + nome (pt-BR). Sala sem
+ * criança some da lista; criança sem sala fica no bloco "Sem sala", no fim.
+ */
+function groupChildRows(rows: ChildListRow[]) {
+  const buckets = new Map<string, ChildListRow[]>()
+  for (const row of rows) {
+    const key = (row.child.classroom as string) || 'sem-sala'
+    const list = buckets.get(key) || []
+    list.push(row)
+    buckets.set(key, list)
+  }
+  const out: Array<{
+    key: string
+    label: string
+    color: string
+    count: number
+    rows: ChildListRow[]
+  }> = []
+  for (const room of CLASSROOMS) {
+    const list = buckets.get(room.id as string)
+    if (!list || list.length === 0) continue
+    const badge = getClassroomBadge(room.id)
+    out.push({
+      key: room.id as string,
+      label: room.name,
+      color: badge.color,
+      count: list.length,
+      rows: list,
+    })
+  }
+  const leftover = buckets.get('sem-sala')
+  if (leftover && leftover.length > 0) {
+    out.push({
+      key: 'sem-sala',
+      label: 'Sem sala',
+      color: 'bg-slate-100 text-slate-800 border-slate-300',
+      count: leftover.length,
+      rows: leftover,
+    })
+  }
+  return out
+}
 export function NatalChildListDialog({
   families,
   entregas: entregasProp,
@@ -105,11 +152,15 @@ export function NatalChildListDialog({
   const [entregas, setEntregas] = useState<NatalEntregaCrianca[]>(entregasProp)
   const [savingChildId, setSavingChildId] = useState<string | null>(null)
   const [savingDeleteChildId, setSavingDeleteChildId] = useState<string | null>(null)
+  // Busca por nome da criança (contendo, sem caixa/acentos — normalizeSearchText).
+  const [search, setSearch] = useState('')
 
   // Recarrega os dados de marcação cada vez que o diálogo abre (padrão do
-  // NatalFamilyDialog: recarrega pct/minPct/ageRef sempre que abre).
+  // NatalFamilyDialog: recarrega pct/minPct/ageRef sempre que abre); a busca
+  // recomeça vazia a cada abertura.
   useEffect(() => {
     if (!open) return
+    setSearch('')
     let cancelled = false
     listEntregasCriancas()
       .then((list) => {
@@ -164,50 +215,19 @@ export function NatalChildListDialog({
   }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   /**
-   * Mesma lista, AGRUPADA por sala (v0.0.355, pedido do usuário): um bloco por
-   * Sala A..D (na ordem de CLASSROOMS), cada um em ordem alfabética dentro de
-   * si. Sala sem criança some da lista; criança sem sala fica no bloco "Sem
-   * sala", no fim.
+   * Lista FILTRADA pela busca por nome da criança: contendo, sem diferenciar
+   * caixa nem acentos (mesma normalização da busca de famílias). Vazia =>
+   * todas as crianças. Os badges de resumo continuam com os TOTAIS.
    */
-  const groups = useMemo(() => {
-    const buckets = new Map<string, ChildListRow[]>()
-    for (const row of rows) {
-      const key = (row.child.classroom as string) || 'sem-sala'
-      const list = buckets.get(key) || []
-      list.push(row)
-      buckets.set(key, list)
-    }
-    const out: Array<{
-      key: string
-      label: string
-      color: string
-      count: number
-      rows: ChildListRow[]
-    }> = []
-    for (const room of CLASSROOMS) {
-      const list = buckets.get(room.id as string)
-      if (!list || list.length === 0) continue
-      const badge = getClassroomBadge(room.id)
-      out.push({
-        key: room.id as string,
-        label: room.name,
-        color: badge.color,
-        count: list.length,
-        rows: list,
-      })
-    }
-    const leftover = buckets.get('sem-sala')
-    if (leftover && leftover.length > 0) {
-      out.push({
-        key: 'sem-sala',
-        label: 'Sem sala',
-        color: 'bg-slate-100 text-slate-800 border-slate-300',
-        count: leftover.length,
-        rows: leftover,
-      })
-    }
-    return out
-  }, [rows])
+  const filteredRows = useMemo(() => {
+    const q = normalizeSearchText(search).trim()
+    if (!q) return rows
+    return rows.filter((row) => normalizeSearchText(row.child.name).includes(q))
+  }, [rows, search])
+
+  const groups = useMemo(() => groupChildRows(rows), [rows])
+  const filteredGroups = useMemo(() => groupChildRows(filteredRows), [filteredRows])
+  const searching = normalizeSearchText(search).trim().length > 0
 
   const total = rows.length
   // "Elegível" = apenas as isentas por idade (idade < idade mín. da Sala A).
@@ -302,6 +322,28 @@ export function NatalChildListDialog({
           </Badge>
         </div>
 
+        {/* Busca por nome da criança — filtra a lista conforme se digita; os
+            badges de resumo acima continuam com os totais gerais. */}
+        <div className="space-y-1.5">
+          <Label htmlFor="natal-child-search" className="text-xs font-medium">
+            Buscar criança
+          </Label>
+          <div className="relative">
+            <Search
+              className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              id="natal-child-search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Digite o nome da criança…"
+              autoComplete="off"
+              className="pl-8"
+            />
+          </div>
+        </div>
+
         {/* Corpo com rolagem PRÓPRIA (pedido do usuário: a lista deve correr —
             147 crianças navegáveis dentro do modal). Área de altura limitada
             com overflow-y-auto (ScrollArea do Radix não rola quando a tabela
@@ -320,7 +362,7 @@ export function NatalChildListDialog({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {groups.map((group) => (
+                {filteredGroups.map((group) => (
                   <Fragment key={group.key}>
                     {/* Cabeçalho do bloco da sala (separação por sala, pedido do usuário). */}
                     <TableRow className="bg-muted/60 hover:bg-muted/60">
@@ -359,6 +401,16 @@ export function NatalChildListDialog({
                       className="text-center text-sm text-muted-foreground py-8"
                     >
                       Nenhuma criança cadastrada.
+                    </TableCell>
+                  </TableRow>
+                )}
+                {rows.length > 0 && filteredRows.length === 0 && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="text-center text-sm text-muted-foreground py-8"
+                    >
+                      Nenhuma criança encontrada para &quot;{search.trim()}&quot;.
                     </TableCell>
                   </TableRow>
                 )}
