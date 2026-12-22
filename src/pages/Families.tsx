@@ -1389,7 +1389,7 @@ export default function FamiliesPage() {
                                   {c.name}
                                 </p>
                                 <p className="text-muted-foreground text-[11px]">
-                                  Nasc: {formatDate(c.birth_date)} ({age} anos; {ageAtCutoff} em
+                                  Nasc: {formatDate(c.birth_date)} ({age} anos; {ageAtCutoff} em{' '}
                                   {ageRefDate}/{academicLoading ? '...' : schoolYear.year})
                                 </p>
                               </div>
