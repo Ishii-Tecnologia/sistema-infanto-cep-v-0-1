@@ -41,14 +41,12 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *   registro em natal_entregas_criancas feito na coluna "Liberação" do modal
  *   de Elegibilidade (checkbox "Liberar recebimento"). Crianças não liberadas
  *   NÃO aparecem, nem no Pré nem nas salas;
- * - v0.0.366: CRUZAMENTO das duas condições — a criança entra na lista quando
- *   está ELEGÍVEL pela situação do ano letivo ativo (isenta por idade =>
- *   "Elegível", OU atinge o % de presença mínimo => "Atende à frequência")
- *   E está liberada ("Liberar recebimento" + justificativa no modal de
- *   Elegibilidade). Exceção: liberação COM justificativa ("Elegível
- *   justificado") continua valendo mesmo para quem não é elegível pela
- *   situação — é exatamente essa liberação manual. Não elegível SEM liberação
- *   nunca aparece;
+ * - v0.0.368: a regra é "OU": a criança entra na lista quando é ELEGÍVEL pela
+ *   situação do ano letivo ativo (isenta por idade => "Elegível", OU atinge o
+ *   % de presença mínimo => "Atende à frequência") OU está LIBERADA na
+ *   Elegibilidade (coluna "Liberação" marcada — registro em
+ *   natal_entregas_criancas). Liberadas com justificativa exibem o selo
+ *   "Elegível justificado". Não elegível SEM liberação nunca aparece;
  * - v0.0.362: cada criança exibe a SITUAÇÃO DE ELEGIBILIDADE do ano letivo
  *   ATIVO — MESMA regra do modal de Elegibilidade (computeNatalChildSituacao,
  *   services/natalEligibility.ts): Elegível (isenta por idade) / Atende à
@@ -179,14 +177,11 @@ export function NatalDeliveryList({
    * Liberação e situação avaliadas SOMENTE dentro da vigência do ano letivo
    * ativo (entregasAno).
    *
-   * v0.0.366 — CRUZAMENTO das duas condições (pedido do usuário): entram as
-   * crianças LIBERADAS (registro em natal_entregas_criancas, checkbox
-   * "Liberar recebimento" do modal de Elegibilidade) que TAMBÉM são ELEGÍVEIS
-   * pela situação do ano ativo (isenta por idade => "Elegível" OU atinge o %
-   * mínimo => "Atende à frequência"). Exceção: liberação COM justificativa
-   * ("Elegível justificado") vale mesmo para quem não é elegível pela situação
-   * — o selo justificado existe exatamente para essa liberação manual. Não
-   * elegível SEM liberação nunca aparece.
+   * v0.0.368 — REGRA "OU" (frase do usuário): a criança entra na lista quando
+   * é ELEGÍVEL pela situação do ano ativo (isenta por idade => "Elegível" OU
+   * atinge o % mínimo => "Atende à frequência") OU está LIBERADA na
+   * Elegibilidade (coluna "Liberação" marcada). Não elegível SEM liberação
+   * nunca aparece.
    */
   const groups = useMemo(() => {
     const pre: Array<{ child: Family['children'][number]; family: Family }> = []
@@ -197,13 +192,12 @@ export function NatalDeliveryList({
     for (const family of families) {
       for (const child of family.children || []) {
         const liberacao = liberacaoByChild.get(child.id)
-        if (!liberacao) continue
-        // CRUZAMENTO: precisa ser ELEGÍVEL pela situação OU ter liberação com
-        // justificativa (regra única computeNatalChildSituacao — a mesma do
-        // modal de Elegibilidade).
+        // REGRA "OU": ELEGÍVEL pela situação (isenta OU atende %) OU liberada
+        // (registro em natal_entregas_criancas). Regra única
+        // computeNatalChildSituacao — a mesma do modal de Elegibilidade.
         const sit = computeNatalChildSituacao(child, ageRef, year, salaAMinAge, minPct, pctByChild)
         const elegivelPelaSituacao = sit.situacao === 'isenta' || sit.situacao === 'atende'
-        if (!elegivelPelaSituacao && !liberacao.justificativa?.trim()) continue
+        if (!elegivelPelaSituacao && !liberacao) continue
         const age = calculateCurrentAge(child.birth_date || '')
         const key = age < PRE_MAX_AGE ? 'pre' : String(child.classroom || 'pre')
         if (key === 'pre') {
@@ -635,10 +629,9 @@ export function NatalDeliveryList({
             </DialogTitle>
             <DialogDescription>
               Só aparecem aqui as crianças ELEGÍVEIS pela situação do ano letivo ativo (isenta por
-              idade ou frequência ≥ mínimo) que também foram liberadas na Elegibilidade (coluna
-              "Liberação") — ou liberadas com justificativa ("Elegível justificado").{' '}
-              {totalDelivered} de {totalChildren} já com a sacolinha marcada como entregue (vigência
-              do ano {year || '—'}).{' '}
+              idade ou frequência ≥ mínimo) ou foram liberadas na Elegibilidade (coluna "Liberação")
+              — liberadas com justificativa. {totalDelivered} de {totalChildren} já com a sacolinha
+              marcada como entregue (vigência {year || '—'}).{' '}
               {canLaunch
                 ? 'Toque em "Entregar" para marcar; em "Editar" para registrar quem recebeu quando a criança não estiver presente.'
                 : 'Somente visualização — a marcação é restrita aos papéis autorizados.'}
