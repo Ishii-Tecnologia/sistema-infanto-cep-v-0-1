@@ -38,6 +38,7 @@ import {
   MessageSquare,
   AlertCircle,
   Smartphone,
+  Eraser,
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import {
@@ -53,30 +54,33 @@ import {
 import { getClassroomScope, ClassroomScope } from '@/services/classroomScope'
 import { useAuth } from '@/contexts/AuthContext'
 import { filterChildrenForClassroomRoster } from '@/lib/childRoomPlacement'
-import { extractFieldErrors, isAuthExpiredError } from '@/lib/pocketbase/errors'
+import {
+  extractFieldErrors,
+  getFriendlyDeleteErrorMessage,
+  isAuthExpiredError,
+} from '@/lib/pocketbase/errors'
 import ImageLightbox from '@/components/ImageLightbox'
 
 /**
- * Próximo sábado a lançar: a primeira aula NÃO cancelada sem chamada gravada
- * a partir de hoje (inclusive); se todos os futuros já estiverem lançados,
- * a primeira passada sem lançamento, em ordem cronológica. null = tudo lançado.
+ * Sábado a lançar: o PRIMEIRO sábado NÃO cancelado do calendário APÓS a última
+ * data já lançada (que tem chamada registrada). Se a última lançada for a
+ * última do calendário, devolve a própria última lançada (fica selecionada).
+ * Se nada foi lançado, aponta para o primeiro sábado do calendário.
+ * Aulas canceladas são puladas na busca do próximo (não há chamada a lançar).
  */
-export function pickNextToLaunchId(
-  lessons: Lesson[],
-  launchedIds: Set<string>,
-  now: Date = new Date(),
-): string | null {
-  const today = new Date(now)
-  today.setHours(0, 0, 0, 0)
+export function pickNextToLaunchId(lessons: Lesson[], launchedIds: Set<string>): string | null {
   const sorted = [...lessons]
     .filter((l) => l.status !== 'canceled')
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+  if (sorted.length === 0) return null
+
   const lessonTime = (l: Lesson) => new Date(`${l.date.slice(0, 10)}T12:00:00`).getTime()
-  return (
-    sorted.find((l) => lessonTime(l) >= today.getTime() && !launchedIds.has(l.id))?.id ??
-    sorted.find((l) => !launchedIds.has(l.id))?.id ??
-    null
-  )
+  const launched = sorted.filter((l) => launchedIds.has(l.id))
+  if (launched.length === 0) return sorted[0].id
+
+  const lastLaunched = launched[launched.length - 1]
+  const next = sorted.find((l) => lessonTime(l) > lessonTime(lastLaunched))
+  return next ? next.id : lastLaunched.id
 }
 
 export default function AttendancePage() {
@@ -108,6 +112,9 @@ export default function AttendancePage() {
   const [launchedLessonIds, setLaunchedLessonIds] = useState<Set<string>>(new Set())
   // Aulas cuja confirmação de relançamento o usuário já respondeu na sessão.
   const confirmAskedRef = useRef<Set<string>>(new Set())
+  // Limpeza da chamada: apagar TODOS os registros de presença da aula+sala.
+  const [clearing, setClearing] = useState(false)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
   // Espelhos do estado lidos dentro de efeitos sem depender deles (evita
   // recarregar a chamada quando crianças/roster/aulas terminam de chegar).
   const childrenRef = useRef<Child[]>([])
@@ -136,8 +143,8 @@ export default function AttendancePage() {
    * roster da Sala D) saem juntos — antes, cada consulta esperava a anterior,
    * e o primeiro render ficava preso na cascata.
    *
-   * Pré-seleção: o próximo sábado a lançar (primeira aula sem chamada a
-   * partir de hoje; senão, a primeira passada sem lançamento).
+   * Pré-seleção: o primeiro sábado NÃO cancelado do calendário APÓS a última
+   * data já lançada (ou o primeiro do calendário, quando nada foi lançado).
    */
   useEffect(() => {
     if (academicLoading) return
@@ -146,18 +153,15 @@ export default function AttendancePage() {
 
     const applyPreselection = (orderedLessons: Lesson[], launchedIds: Set<string>) => {
       if (cancelled) return
-      const ordered = [...orderedLessons].sort(
-        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-      )
-      if (ordered.length === 0) return
-      const nextId = pickNextToLaunchId(ordered, launchedIds)
+      if (orderedLessons.length === 0) return
+      const nextId = pickNextToLaunchId(orderedLessons, launchedIds)
       if (nextId) {
         setSelectedLessonId(nextId)
         return
       }
-      // Tudo já lançado: fica na última lançada da sala (fallback: a primeira).
-      const lastLaunched = [...ordered].reverse().find((l) => launchedIds.has(l.id))
-      setSelectedLessonId((lastLaunched ?? ordered[0]).id)
+      // pickNextToLaunchId só devolve null quando não há sábado não cancelado
+      // no calendário da sala: cai para a primeira aula da listagem.
+      setSelectedLessonId(orderedLessons[0].id)
     }
 
     const familiesPromise =
@@ -413,6 +417,49 @@ export default function AttendancePage() {
   const selectedClassroomName =
     classrooms.find((c) => c.id === selectedClassroom)?.name || `Sala ${selectedClassroom}`
 
+  // Limpar chamada: administrador sempre; professor somente quando a aula em
+  // tela é a SUA sala (classroomScope). Dirigente, Auxiliar, Bibliotecário e
+  // professor de outra sala não veem o botão — a permissão também é validada
+  // no servidor (POST /ceps/attendance-clear).
+  const canClearAttendance =
+    user?.role === 'admin' ||
+    (user?.role === 'professor' && !!classroomScope && selectedClassroom === classroomScope)
+
+  /**
+   * Apaga TODOS os registros de presença da aula+sala selecionada (rota no
+   * servidor, em transação). O cache de aulas lançadas do servidor
+   * (launched_lessons_cache) é atualizado pelo hook de sync ao apagar as
+   * presenças — aqui, o estado local volta a constar como não lançado.
+   */
+  const handleConfirmClearAttendance = async () => {
+    if (!selectedLessonId) return
+    setClearDialogOpen(false)
+    try {
+      setClearing(true)
+      await attendanceService.clearLessonAttendance(selectedLessonId, selectedClassroom)
+      setLaunchedLessonIds((prev) => {
+        if (!prev.has(selectedLessonId)) return prev
+        const next = new Set(prev)
+        next.delete(selectedLessonId)
+        return next
+      })
+      setAttendances({})
+      setHasSavedAttendance(false)
+      toast({
+        title: 'Chamada apagada!',
+        description: `Presenças da ${selectedClassroomName}${currentLesson ? ` no sábado ${formatDate(currentLesson.date)}` : ''} foram removidas. O lançamento voltou a ficar em aberto.`,
+      })
+    } catch (err) {
+      toast({
+        title: 'Erro ao limpar a chamada',
+        description: getFriendlyDeleteErrorMessage(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setClearing(false)
+    }
+  }
+
   // Estatísticas rápidas
   const countPresent = Object.values(attendances).filter((a) => a.status === 'present').length
   const countAbsent = Object.values(attendances).filter((a) => a.status === 'absent').length
@@ -439,14 +486,28 @@ export default function AttendancePage() {
           )}
         </div>
 
-        <Button
-          onClick={handleSaveAttendance}
-          disabled={saving}
-          className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm w-full sm:w-auto"
-        >
-          <Save className="h-4 w-4 mr-2" />
-          {saving ? 'Gravando...' : 'Salvar Chamada'}
-        </Button>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <Button
+            onClick={handleSaveAttendance}
+            disabled={saving}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm w-full sm:w-auto"
+          >
+            <Save className="h-4 w-4 mr-2" />
+            {saving ? 'Gravando...' : 'Salvar Chamada'}
+          </Button>
+          {canClearAttendance && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving || clearing || !hasSavedAttendance}
+              onClick={() => setClearDialogOpen(true)}
+              className="border-rose-300 text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40 w-full sm:w-auto"
+            >
+              <Eraser className="h-4 w-4 mr-2" />
+              {clearing ? 'Limpando...' : 'Limpar chamada'}
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Seletores de Data da Aula e Sala */}
@@ -475,6 +536,9 @@ export default function AttendancePage() {
                   const launched = launchedLessonIds.has(l.id)
                   return (
                     <SelectItem key={l.id} value={l.id} className="text-xs">
+                      {launched && (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      )}
                       <span
                         className={
                           launched
@@ -505,7 +569,7 @@ export default function AttendancePage() {
               <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
                 <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
                 Sugestão: {formatDate(nextToLaunch.date)} • Aula #{nextToLaunch.session_number} —
-                próximo sábado sem chamada lançada
+                próximo sábado a lançar, após a última chamada lançada
               </p>
             )}
           </div>
@@ -925,6 +989,28 @@ export default function AttendancePage() {
             </AlertDialogCancel>
             <AlertDialogAction onClick={() => settleRelaunchConfirmation(true)}>
               Sim, atualizar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Confirmação da limpeza: apaga TODOS os registros de presença da
+        aula+sala selecionada — a chamada volta a ficar em aberto. */}
+      <AlertDialog open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Limpar chamada?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {currentLesson
+                ? `Todas as presenças do sábado ${formatDate(currentLesson.date)} na ${selectedClassroomName} serão apagadas.`
+                : `Todas as presenças da ${selectedClassroomName} nesta aula serão apagadas.`}{' '}
+              A chamada voltará a ficar em aberto. Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={handleConfirmClearAttendance}>
+              Sim, apagar chamada
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

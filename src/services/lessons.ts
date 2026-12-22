@@ -191,6 +191,23 @@ export const attendanceService = {
   },
 
   /**
+   * Limpa a chamada de uma aula+sala: apaga TODOS os registros de presença
+   * (attendances) daquela aula naquela sala, deixando o lançamento em aberto.
+   * O servidor (POST /ceps/attendance-clear) apaga em transação e o hook de
+   * cache launched_lessons_cache_sync remove a linha correspondente do cache.
+   * Permissão (validada também no servidor): admin, ou professor atribuído à
+   * sala informada.
+   */
+  async clearLessonAttendance(lessonId: string, classroom: ClassroomId): Promise<number> {
+    const res = await pb.send<{ deleted?: number }>('/ceps/attendance-clear', {
+      method: 'POST',
+      body: { lesson_id: lessonId, classroom },
+      requestKey: null,
+    })
+    return typeof res?.deleted === 'number' ? res.deleted : 0
+  },
+
+  /**
    * Grava a chamada de uma pessoa da sala. Crianças: personKind 'child' e
    * childId preenchido (person_kind fica implícito). Responsáveis da Sala D:
    * personKind 'guardian', childId null e guardianId preenchido — presenças
