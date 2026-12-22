@@ -29,8 +29,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { Child, CLASSROOMS, Family } from '@/types'
-import { getClassroomBadge } from '@/lib/academic'
+import { Child, CLASSROOMS, ClassroomInfo, Family } from '@/types'
+import { classifyClassroomByAge, getClassroomBadge } from '@/lib/academic'
 import {
   computeNatalChildSituacao,
   NatalSituacaoKind,
@@ -95,18 +95,47 @@ interface NatalChildListDialogProps {
 interface ChildListRow extends NatalChildSituacao {
   child: Child
   family: Family
+  /** Sala do bloco (classificação do sistema): 'pre' | ClassroomId | 'sem-sala'. */
+  roomKey: string
+}
+
+/** Chave do bloco das crianças menores que a Idade Mín. da Sala A. */
+const PRE_ROOM_KEY = 'pre'
+/** Chave do bloco das crianças sem sala classificável (sem data de nascimento). */
+const SEM_SALA_ROOM_KEY = 'sem-sala'
+
+/**
+ * MESMA classificação de salas do sistema (lib/academic.ts): idade na data de
+ * corte do ano ativo (01/03 por padrão) contra as faixas etárias configuradas
+ * em Configurações (classifyClassroomByAge). Idade MENOR que a Idade Mín. da
+ * Sala A => bloco "Pré-Selecionadas"; sem data de nascimento usa a sala
+ * gravada no cadastro (mesmo fallback de getChildClassroomBadge).
+ */
+function resolveRoomKey(
+  idade: number | null,
+  storedClassroom: string | undefined,
+  classrooms: ClassroomInfo[],
+  salaAMinAge: number,
+): string {
+  if (idade !== null) {
+    if (salaAMinAge > 0 && idade < salaAMinAge) return PRE_ROOM_KEY
+    return classifyClassroomByAge(idade, classrooms) as string
+  }
+  return storedClassroom || SEM_SALA_ROOM_KEY
 }
 
 /**
- * Agrupa as linhas por sala (v0.0.355, pedido do usuário): um bloco por
- * Sala A..D (na ordem de CLASSROOMS), cada um em ordem alfabética dentro de
- * si — a ordem vem de `rows`, já ordenada por sala + nome (pt-BR). Sala sem
- * criança some da lista; criança sem sala fica no bloco "Sem sala", no fim.
+ * Agrupa as linhas por sala CLASSIFICADA por faixa etária (não pela sala
+ * gravada no cadastro): um bloco "Pré-Selecionadas" primeiro (menores que a
+ * Idade Mín. da Sala A), depois Sala A..D (na ordem de CLASSROOMS), cada um
+ * em ordem alfabética dentro de si — a ordem vem de `rows`, já ordenada por
+ * sala classificada + nome (pt-BR). Sala sem criança some da lista; criança
+ * sem data de nascimento e sem sala gravada fica no bloco "Sem sala", no fim.
  */
 function groupChildRows(rows: ChildListRow[]) {
   const buckets = new Map<string, ChildListRow[]>()
   for (const row of rows) {
-    const key = (row.child.classroom as string) || 'sem-sala'
+    const key = row.roomKey
     const list = buckets.get(key) || []
     list.push(row)
     buckets.set(key, list)
@@ -118,6 +147,16 @@ function groupChildRows(rows: ChildListRow[]) {
     count: number
     rows: ChildListRow[]
   }> = []
+  const pre = buckets.get(PRE_ROOM_KEY)
+  if (pre && pre.length > 0) {
+    out.push({
+      key: PRE_ROOM_KEY,
+      label: 'Pré-Selecionadas',
+      color: 'bg-pink-100 text-pink-800 border-pink-300',
+      count: pre.length,
+      rows: pre,
+    })
+  }
   for (const room of CLASSROOMS) {
     const list = buckets.get(room.id as string)
     if (!list || list.length === 0) continue
@@ -130,10 +169,10 @@ function groupChildRows(rows: ChildListRow[]) {
       rows: list,
     })
   }
-  const leftover = buckets.get('sem-sala')
+  const leftover = buckets.get(SEM_SALA_ROOM_KEY)
   if (leftover && leftover.length > 0) {
     out.push({
-      key: 'sem-sala',
+      key: SEM_SALA_ROOM_KEY,
       label: 'Sem sala',
       color: 'bg-slate-100 text-slate-800 border-slate-300',
       count: leftover.length,
@@ -192,9 +231,10 @@ export function NatalChildListDialog({
   }, [entregas])
 
   /**
-   * TODAS as crianças ativas de todas as famílias (todas as salas), ordenadas
-   * por sala (Pré + SALA A..SALA D, CLASSROOMS) e nome. Cada linha leva sua
-   * idade de referência, % de presença no ano ativo e situação de elegibilidade.
+   * TODAS as crianças ativas de todas as famílias, ordenadas pela sala
+   * CLASSIFICADA por faixa etária (Pré-Selecionadas + Sala A..D, CLASSROOMS)
+   * e nome. Cada linha leva sua idade de referência, % de presença no ano
+   * ativo, situação de elegibilidade e a sala do bloco (roomKey).
    */
   const rows = useMemo(() => {
     const result: ChildListRow[] = []
@@ -211,30 +251,45 @@ export function NatalChildListDialog({
           minPct,
           pctByChild,
         )
-        result.push({ child, family, ...situacao })
+        const roomKey = resolveRoomKey(
+          situacao.idade,
+          child.classroom as string | undefined,
+          classrooms,
+          salaAMinAge,
+        )
+        result.push({ child, family, roomKey, ...situacao })
       }
     }
-    const roomOrder = new Map(CLASSROOMS.map((room, index) => [room.id as string, index]))
+    const roomOrder = new Map<string, number>([
+      [PRE_ROOM_KEY, 0],
+      ...CLASSROOMS.map((room, index) => [room.id as string, index + 1] as const),
+      [SEM_SALA_ROOM_KEY, 99],
+    ])
     result.sort((a, b) => {
-      const ra = roomOrder.get(a.child.classroom as string) ?? 99
-      const rb = roomOrder.get(b.child.classroom as string) ?? 99
+      const ra = roomOrder.get(a.roomKey) ?? 99
+      const rb = roomOrder.get(b.roomKey) ?? 99
       if (ra !== rb) return ra - rb
       return a.child.name.localeCompare(b.child.name, 'pt-BR')
     })
     return result
-  }, [families, ageRef, year, salaAMinAge, minPct, pctByChild])
+  }, [families, ageRef, year, salaAMinAge, minPct, pctByChild, classrooms])
 
   /**
    * Lista FILTRADA pela busca por nome da criança (contendo, sem diferenciar
    * caixa nem acentos — mesma normalização da busca de famílias) COMBINADA com
-   * o filtro por sala (v0.0.373). Vazios => todas as crianças. Os badges de
-   * resumo continuam com os TOTAIS gerais.
+   * o filtro por sala (v0.0.373; 'PRE' = bloco Pré-Selecionadas). Vazios =>
+   * todas as crianças. Os badges de resumo continuam com os TOTAIS gerais.
    */
   const filteredRows = useMemo(() => {
     const q = normalizeSearchText(search).trim()
     return rows.filter((row) => {
       if (salaFilter !== 'ALL') {
-        const room = (row.child.classroom as string) || 'SEM_SALA'
+        const room =
+          row.roomKey === PRE_ROOM_KEY
+            ? 'PRE'
+            : row.roomKey === SEM_SALA_ROOM_KEY
+              ? 'SEM_SALA'
+              : row.roomKey
         if (room !== salaFilter) return false
       }
       if (q && !normalizeSearchText(row.child.name).includes(q)) return false
@@ -371,6 +426,7 @@ export function NatalChildListDialog({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">Todas</SelectItem>
+                <SelectItem value="PRE">Pré-Selecionadas</SelectItem>
                 {CLASSROOMS.map((room) => (
                   <SelectItem key={room.id} value={room.id}>
                     {room.name}
