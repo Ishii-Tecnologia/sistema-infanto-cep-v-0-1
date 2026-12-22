@@ -1,10 +1,26 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Gift, Eye, Search, Users, Baby, RefreshCw, ListChecks, ClipboardList } from 'lucide-react'
+import {
+  Gift,
+  Eye,
+  Search,
+  Users,
+  Baby,
+  RefreshCw,
+  ListChecks,
+  ClipboardList,
+  CalendarDays,
+} from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { familyService } from '@/services/families'
-import { natalEntregasService } from '@/services/natalEntregas'
+import {
+  natalEntregasService,
+  entregaNoAnoAtivo,
+  fetchVigenciaAnoAtivo,
+  EntregaVigencia,
+  NatalEntrega,
+} from '@/services/natalEntregas'
 import { Family } from '@/types'
 import { familyMatchesSearch } from '@/lib/familySearch'
 import { formatPhoneBR } from '@/lib/phoneBR'
@@ -36,9 +52,16 @@ import { NatalPctProvider, useNatalPct } from '@/contexts/NatalPctContext'
  * família consome o mapa pronto, sem buscas por abertura (regra de cálculo
  * intacta: services/natalPctLocal.ts). Um botão "Atualizar" refaz a busca
  * (presenças novas lançadas durante o dia aparecem sem sair da página).
+ *
+ * Vigência (v0.0.359): TODAS as informações de entrega (selo de árvore e
+ * contador "X de Y") consideram SOMENTE entregas dentro do intervalo
+ * Início→Encerramento do ano letivo ativo (entregaNoAnoAtivo — regra única em
+ * services/natalEntregas.ts); sem intervalo configurado, vale o ano-calendário
+ * do ano ativo (NatalPctContext.year).
  */
 function FestaNatalPageInner() {
   const { toast } = useToast()
+  const { year } = useNatalPct()
   const [families, setFamilies] = useState<Family[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -49,15 +72,32 @@ function FestaNatalPageInner() {
   const [deliveryListOpen, setDeliveryListOpen] = useState(false)
   /** Lista de elegibilidade das crianças (sacolinha de Natal) — v0.0.345+. */
   const [childListOpen, setChildListOpen] = useState(false)
-  /** IDs das famílias que já têm pelo menos um lançamento realizado (selo "Ok").
-      Atualizado localmente pelo modal (onEntregasChanged) — SEM refetch de nada
-      (o refetch completo ao fechar a ficha era a maior lentidão, v0.0.249). */
-  const [entregaFamilyIds, setEntregaFamilyIds] = useState<Set<string>>(new Set())
+  /** Linhas mínimas (family_id + delivered_at) dos lançamentos por família —
+      a DATA vem junto para filtrar pela vigência do ano letivo ativo (regra
+      única entregaNoAnoAtivo). Atualizado localmente pelo modal
+      (onEntregasChanged) — SEM refetch de nada (o refetch completo ao fechar a
+      ficha era a maior lentidão, v0.0.249). */
+  const [entregasRows, setEntregasRows] = useState<
+    Pick<NatalEntrega, 'family_id' | 'delivered_at'>[]
+  >([])
   const { allowed: canLaunch, loading: accessLoading } = useFestaNatalAccess()
   // Cache dos percentuais de presença (buscado UMA vez no mount, refrescável
   // pelo botão "Atualizar"). O modal da família apenas o consome — sem novas
   // requisições por abertura (v0.0.235).
   const { refresh, refreshing } = useNatalPct()
+
+  // Intervalo do ano letivo ATIVO (regra única em services/natalEntregas.ts):
+  // alimenta o filtro de vigência do selo "Ok" e do contador "X de Y".
+  const [activeRange, setActiveRange] = useState<EntregaVigencia>({ start: '', end: '' })
+  useEffect(() => {
+    let cancelled = false
+    fetchVigenciaAnoAtivo().then((vigencia) => {
+      if (!cancelled) setActiveRange(vigencia)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const loadFamilies = async () => {
     setLoading(true)
@@ -74,7 +114,7 @@ function FestaNatalPageInner() {
         natalEntregasCriancaService.listAll().catch(() => [] as NatalEntregaCrianca[]),
       ])
       setFamilies(familyList)
-      setEntregaFamilyIds(new Set(entregaIds))
+      setEntregasRows(entregaIds)
       setEntregasCriancas(entregasCriancas)
     } catch (err) {
       toast({
@@ -95,20 +135,43 @@ function FestaNatalPageInner() {
   const filtered = families.filter((f) => familyMatchesSearch(f, search))
 
   /**
+   * Marcações por criança VÁLIDAS para o ano letivo ATIVO (regra única
+   * entregaNoAnoAtivo): alimenta o selo "Ok" e o contador da ficha.
+   */
+  const entregasCriancasAno = useMemo(
+    () => entregasCriancas.filter((e) => entregaNoAnoAtivo(e.delivered_at, activeRange, year)),
+    [entregasCriancas, activeRange, year],
+  )
+  /**
    * Selo "Ok" (árvore de Natal) — MESMO critério da ficha (v0.0.301/0.302):
    * lançamento antigo por família OU todas as crianças ativas da família
-   * entregues pela Lista de Entrega. Derivado AQUI da lista de marcações
-   * (entregasCriancas), que o modal da Lista de Entrega refresca via
+   * entregues pela Lista de Entrega. Somente entregas DENTRO da vigência do
+   * ano letivo ativo (entregaNoAnoAtivo). Derivado AQUI da lista de marcações
+   * (entregasCriancasAno), que o modal da Lista de Entrega refresca via
    * onEntregasChanged — sem refetch de famílias.
    */
-  const deliveredChildren = useMemo(() => deliveredChildIds(entregasCriancas), [entregasCriancas])
+  const deliveredChildren = useMemo(
+    () => deliveredChildIds(entregasCriancasAno),
+    [entregasCriancasAno],
+  )
+  /**
+   * family_ids com lançamento por família DENTRO da vigência do ano letivo
+   * ativo (mesma regra entregaNoAnoAtivo) — alimenta o selo "Ok" dos cards.
+   */
+  const entregaFamilyIdsAno = useMemo(() => {
+    const set = new Set<string>()
+    for (const e of entregasRows) {
+      if (entregaNoAnoAtivo(e.delivered_at, activeRange, year)) set.add(e.family_id)
+    }
+    return set
+  }, [entregasRows, activeRange, year])
   const completeFamilyIds = useMemo(() => {
     const set = new Set<string>()
     for (const fam of families) {
-      if (isNatalFamilyComplete(fam, entregaFamilyIds, deliveredChildren)) set.add(fam.id)
+      if (isNatalFamilyComplete(fam, entregaFamilyIdsAno, deliveredChildren)) set.add(fam.id)
     }
     return set
-  }, [families, entregaFamilyIds, deliveredChildren])
+  }, [families, entregaFamilyIdsAno, deliveredChildren])
 
   // Totais da lista COMPLETA carregada do banco — ficam fixos no topo e NÃO
   // mudam com a busca, para o usuário ver sempre o tamanho da lista inteira.
@@ -130,12 +193,14 @@ function FestaNatalPageInner() {
    * disponível para quem quiser recarregar tudo.
    */
   const handleEntregasChanged = (familyId: string, hasEntregas: boolean) => {
-    setEntregaFamilyIds((prev) => {
-      if (hasEntregas === prev.has(familyId)) return prev
-      const next = new Set(prev)
-      if (hasEntregas) next.add(familyId)
-      else next.delete(familyId)
-      return next
+    // Lançamento novo = hoje (dentro da vigência); excluiu a última => família
+    // sai do selo. A data real vai junto para a regra de vigência filtrar.
+    setEntregasRows((prev) => {
+      const outras = prev.filter((e) => e.family_id !== familyId)
+      if (hasEntregas) {
+        return [...outras, { family_id: familyId, delivered_at: new Date().toISOString() }]
+      }
+      return outras
     })
   }
 
@@ -161,6 +226,13 @@ function FestaNatalPageInner() {
                 <Badge variant="outline" className="gap-1.5 text-xs">
                   <Baby className="h-3.5 w-3.5" aria-hidden="true" />
                   {totalChildren} {totalChildren === 1 ? 'criança' : 'crianças'}
+                </Badge>
+                {/* Ano letivo ativo ao lado da quantidade de crianças (pedido
+                    do usuário) — mesmo padrão de badge do modal de
+                    Elegibilidade. */}
+                <Badge variant="outline" className="gap-1.5 text-xs">
+                  <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+                  {year || '—'}
                 </Badge>
               </div>
             )}
@@ -329,7 +401,7 @@ function FestaNatalPageInner() {
         onClose={handleCloseFamily}
         onEntregasChanged={handleEntregasChanged}
         entregasCriancas={entregasCriancas}
-        entregaFamilyIds={entregaFamilyIds}
+        entregaFamilyIds={entregaFamilyIdsAno}
         canLaunch={!accessLoading && canLaunch}
       />
 
