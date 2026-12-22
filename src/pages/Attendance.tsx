@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { lessonService, attendanceService } from '@/services/lessons'
 import { childService, familyService } from '@/services/families'
 import { photoDisplayUrl } from '@/services/photos'
@@ -56,6 +56,29 @@ import { filterChildrenForClassroomRoster } from '@/lib/childRoomPlacement'
 import { extractFieldErrors, isAuthExpiredError } from '@/lib/pocketbase/errors'
 import ImageLightbox from '@/components/ImageLightbox'
 
+/**
+ * Próximo sábado a lançar: a primeira aula NÃO cancelada sem chamada gravada
+ * a partir de hoje (inclusive); se todos os futuros já estiverem lançados,
+ * a primeira passada sem lançamento, em ordem cronológica. null = tudo lançado.
+ */
+export function pickNextToLaunchId(
+  lessons: Lesson[],
+  launchedIds: Set<string>,
+  now: Date = new Date(),
+): string | null {
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const sorted = [...lessons]
+    .filter((l) => l.status !== 'canceled')
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+  const lessonTime = (l: Lesson) => new Date(`${l.date.slice(0, 10)}T12:00:00`).getTime()
+  return (
+    sorted.find((l) => lessonTime(l) >= today.getTime() && !launchedIds.has(l.id))?.id ??
+    sorted.find((l) => !launchedIds.has(l.id))?.id ??
+    null
+  )
+}
+
 export default function AttendancePage() {
   const { toast } = useToast()
   const { user } = useAuth()
@@ -112,6 +135,9 @@ export default function AttendancePage() {
    * aulas já lançadas na sala e a lista de famílias (necessária só para o
    * roster da Sala D) saem juntos — antes, cada consulta esperava a anterior,
    * e o primeiro render ficava preso na cascata.
+   *
+   * Pré-seleção: o próximo sábado a lançar (primeira aula sem chamada a
+   * partir de hoje; senão, a primeira passada sem lançamento).
    */
   useEffect(() => {
     if (academicLoading) return
@@ -124,26 +150,14 @@ export default function AttendancePage() {
         (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
       )
       if (ordered.length === 0) return
-      // Se houver lançamentos, a aula seguinte à última lançada (em ordem de
-      // data); senão, a primeira agendada cuja data ainda não passou (fallback:
-      // a primeira agendada da lista).
-      const lastLaunched = [...ordered]
-        .reverse()
-        .find((l) => launchedIds.has(l.id) && l.status !== 'canceled')
-      if (lastLaunched) {
-        const idx = ordered.findIndex((l) => l.id === lastLaunched.id)
-        const next = ordered[idx + 1]
-        setSelectedLessonId((next ?? lastLaunched).id)
-      } else {
-        const today = new Date()
-        today.setHours(0, 0, 0, 0)
-        const upcoming = ordered.find((l) => {
-          if (l.status !== 'scheduled') return false
-          return new Date(`${l.date.slice(0, 10)}T12:00:00`) >= today
-        })
-        if (upcoming) setSelectedLessonId(upcoming.id)
-        else setSelectedLessonId(ordered[0].id)
+      const nextId = pickNextToLaunchId(ordered, launchedIds)
+      if (nextId) {
+        setSelectedLessonId(nextId)
+        return
       }
+      // Tudo já lançado: fica na última lançada da sala (fallback: a primeira).
+      const lastLaunched = [...ordered].reverse().find((l) => launchedIds.has(l.id))
+      setSelectedLessonId((lastLaunched ?? ordered[0]).id)
     }
 
     const familiesPromise =
@@ -386,6 +400,13 @@ export default function AttendancePage() {
   const currentLesson = lessons.find((l) => l.id === selectedLessonId)
   const currentPlan = currentLesson?.plans?.find((p) => p.classroom === selectedClassroom)
   const classroomBadge = getClassroomBadge(selectedClassroom, classrooms)
+  // Sugerido na lista do seletor: primeiro sábado sem chamada (badge
+  // "Próximo a lançar" + linha de sugestão abaixo do seletor).
+  const nextToLaunchId = useMemo(
+    () => pickNextToLaunchId(lessons, launchedLessonIds),
+    [lessons, launchedLessonIds],
+  )
+  const nextToLaunch = lessons.find((l) => l.id === nextToLaunchId)
   // Total exibido no botão de salvar = itens do payload da chamada
   // (crianças + responsáveis participantes na Sala D), na sala/aula atual.
   const attendanceRosterCount = children.length + salaDGuardians.length
@@ -470,11 +491,23 @@ export default function AttendancePage() {
                           ✓ Lançada
                         </span>
                       )}
+                      {l.id === nextToLaunchId && !launched && (
+                        <span className="ml-2 inline-flex items-center rounded border border-indigo-300 bg-indigo-50 px-1 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300">
+                          Próximo a lançar
+                        </span>
+                      )}
                     </SelectItem>
                   )
                 })}
               </SelectContent>
             </Select>
+            {nextToLaunch && (
+              <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                Sugestão: {formatDate(nextToLaunch.date)} • Aula #{nextToLaunch.session_number} —
+                próximo sábado sem chamada lançada
+              </p>
+            )}
           </div>
 
           <div className="space-y-1">
