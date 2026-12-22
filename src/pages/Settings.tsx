@@ -30,6 +30,7 @@ import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { FestaNatalAccessSettings } from '@/components/natal/FestaNatalAccessSettings'
 import { FestaNatalDateSettings } from '@/components/natal/FestaNatalDateSettings'
 import BookLoanPurgeSection from '@/components/settings/BookLoanPurgeSection'
+import ClassroomRecalcSection from '@/components/settings/ClassroomRecalcSection'
 
 import { useAcademic } from '@/contexts/AcademicContext'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
@@ -662,6 +663,9 @@ export default function SettingsPage() {
 
         {/* ABA 2: REGRAS E PARÂMETROS */}
         <TabsContent value="parametros" className="space-y-4">
+          {/* Recálculo de salas pela idade no corte do ano letivo ativo (só admin) */}
+          {currentUser?.role === 'admin' && <ClassroomRecalcSection />}
+
           {currentUser?.role === 'admin' && <BookLoanPurgeSection />}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
