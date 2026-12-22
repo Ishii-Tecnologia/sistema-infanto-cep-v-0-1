@@ -47,6 +47,9 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
  *   Elegibilidade (coluna "Liberação" marcada — registro em
  *   natal_entregas_criancas). Liberadas com justificativa exibem o selo
  *   "Elegível justificado". Não elegível SEM liberação nunca aparece;
+ * - v0.0.374: a LIBERAÇÃO vale pela existência do registro, SEM filtro de
+ *   data — é ato cadastral do presente, não entrega datada do ano. Só as
+ *   ENTREGAS seguem a vigência do ano letivo ativo (contadores, selos, ticks);
  * - v0.0.362: cada criança exibe a SITUAÇÃO DE ELEGIBILIDADE do ano letivo
  *   ATIVO — MESMA regra do modal de Elegibilidade (computeNatalChildSituacao,
  *   services/natalEligibility.ts): Elegível (isenta por idade) / Atende à
@@ -140,6 +143,20 @@ export function NatalDeliveryList({
     }
   }, [])
 
+  /**
+   * TODOS os registros de natal_entregas_criancas, SEM filtro de data — mapa
+   * child_id -> registro (v0.0.374). É por aqui que a LIBERAÇÃO é lida: ela é
+   * um ato cadastral feito no presente (checkbox "Liberar recebimento" do modal
+   * de Elegibilidade) e vale pela existência do registro, independentemente da
+   * data. Como só há UM registro por criança (índice único em child_id), este
+   * mapa também é onde a marcação de entrega é procurada para delete+create.
+   */
+  const registroByChild = useMemo(() => {
+    const map = new Map<string, NatalEntregaCrianca>()
+    for (const e of entregas) map.set(e.child_id, e)
+    return map
+  }, [entregas])
+
   /** Abre o lightbox com a foto ampliada da criança (arquivo novo ou Base64 legado). */
   const openChildPhotoLightbox = (child: Family['children'][number], family: Family) => {
     // Versão cheia (sem thumb) — o thumb 100x100 fica só no avatar da lista.
@@ -153,10 +170,10 @@ export function NatalDeliveryList({
   }
 
   /**
-   * Marcações VÁLIDAS para o ano letivo ATIVO (v0.0.362, regra única
-   * entregaNoAnoAtivo): só elas aparecem como liberação/entrega e contam nos
-   * contadores. O registro de liberação antigo tem delivered_at na data da
-   * liberação — a vigência é pela DATA do registro (mesma regra da página).
+   * Marcações de ENTREGA válidas para o ano letivo ATIVO (v0.0.362, regra única
+   * entregaNoAnoAtivo): só elas contam nos contadores. A LIBERAÇÃO (v0.0.374)
+   * não passa por aqui — vale pela existência do registro, sem filtro de data
+   * (registroByChild), pois é ato cadastral do presente, não entrega datada.
    */
   const entregasAno = useMemo(
     () => entregas.filter((e) => entregaNoAnoAtivo(e.delivered_at, activeRange, year)),
@@ -174,8 +191,8 @@ export function NatalDeliveryList({
   /**
    * Agrupa as crianças que ENTRAM na lista por sala/Pré, em ordem alfabética
    * dentro de cada grupo. Ordem de exibição: "Pré" primeiro, depois Sala A..D.
-   * Liberação e situação avaliadas SOMENTE dentro da vigência do ano letivo
-   * ativo (entregasAno).
+   * Situação avaliada dentro da vigência do ano letivo ativo; liberação vale
+   * pela existência do registro, SEM filtro de data (v0.0.374).
    *
    * v0.0.368 — REGRA "OU" (frase do usuário): a criança entra na lista quando
    * é ELEGÍVEL pela situação do ano ativo (isenta por idade => "Elegível" OU
@@ -186,9 +203,11 @@ export function NatalDeliveryList({
   const groups = useMemo(() => {
     const pre: Array<{ child: Family['children'][number]; family: Family }> = []
     const bySala = new Map<string, Array<{ child: Family['children'][number]; family: Family }>>()
-    // Liberações do ano ativo (child_id -> registro): a existência do registro
-    // basta como liberação — o checkbox só grava com justificativa confirmada.
-    const liberacaoByChild = new Map(entregasAno.map((e) => [e.child_id, e]))
+    // Liberações (child_id -> registro): a existência do registro basta como
+    // liberação — o checkbox só grava com justificativa confirmada. SEM filtro
+    // de vigência: a liberação é um ato cadastral feito no presente, não uma
+    // entrega datada do ano (v0.0.374).
+    const liberacaoByChild = registroByChild
     for (const family of families) {
       for (const child of family.children || []) {
         const liberacao = liberacaoByChild.get(child.id)
@@ -225,7 +244,7 @@ export function NatalDeliveryList({
       (a, b) => (orderMap.get(a) ?? 99) - (orderMap.get(b) ?? 99) || a.localeCompare(b),
     )
     return { pre, salas, bySala }
-  }, [families, entregasAno, ageRef, year, salaAMinAge, minPct, pctByChild])
+  }, [families, registroByChild, ageRef, year, salaAMinAge, minPct, pctByChild])
 
   const totalChildren =
     groups.pre.length + groups.salas.reduce((s, k) => s + groups.bySala.get(k)!.length, 0)
@@ -242,6 +261,11 @@ export function NatalDeliveryList({
     if (!canLaunch || savingChildId) return
     setSavingChildId(child.id)
     try {
+      // Registro REAL da criança (registroByChild, SEM filtro de data): a entrega
+      // exibida (current) pode ser null quando só existe a liberação gravada
+      // fora da vigência — o delete precisa desse registro para não colidir com
+      // o índice único em child_id, e a justificativa da liberação vem dele.
+      const registro = registroByChild.get(child.id) ?? current
       if (current && isEntregaEfetivada(current)) {
         // Desmarcar a entrega: o registro é único por criança e guarda TAMBÉM
         // a liberação ("Liberação" do modal de Elegibilidade, migração 0056).
@@ -250,14 +274,17 @@ export function NatalDeliveryList({
         // Preserva a liberação E a justificativa: recria o registro sem entrega
         // (present=false), sem receiver_name e mantendo a data original
         // (delivered_at) — a liberação volta a valer, só a entrega sai.
-        await natalEntregasCriancaService.delete(current.id)
+        // current vem de registroByChild (SEM filtro de data), então o registro
+        // de liberação antigo (fora da vigência) é apagado/recriado aqui e não
+        // colide com o índice único em child_id.
+        await natalEntregasCriancaService.delete(registro.id)
         await natalEntregasCriancaService.create({
           childId: child.id,
           familyId: family.id,
           present: false,
           receiverName: '',
           deliveredAt: new Date(current.delivered_at),
-          justificativa: current.justificativa,
+          justificativa: registro.justificativa,
         })
       } else {
         // Marcar entrega (v0.0.362): a criança da lista já tem registro (a
@@ -265,13 +292,15 @@ export function NatalDeliveryList({
         // PRESERVANDO a justificativa da liberação (migração 0056). A data da
         // marcação (delivered_at = agora) é o que a regra de vigência
         // (entregaNoAnoAtivo) usa para associar a entrega ao ano letivo ativo.
-        if (current) await natalEntregasCriancaService.delete(current.id)
+        // current vem de registroByChild (SEM filtro de data): delete do registro
+        // antigo (mesmo fora da vigência) evita colisão no índice único child_id.
+        if (registro) await natalEntregasCriancaService.delete(registro.id)
         await natalEntregasCriancaService.create({
           childId: child.id,
           familyId: family.id,
           present: true,
           receiverName: '',
-          justificativa: current?.justificativa,
+          justificativa: registro?.justificativa,
         })
       }
       setEditingChildId(null)
@@ -302,7 +331,10 @@ export function NatalDeliveryList({
       return
     }
     const pair = findByChildId(editingChildId)
-    const current = entregaByChild.get(editingChildId)
+    // Registro REAL (registroByChild, SEM filtro de data): o delete+create não
+    // pode deixar o registro antigo para trás (índice único em child_id) e a
+    // justificativa da liberação vem dele — mesmo gravada fora da vigência.
+    const current = registroByChild.get(editingChildId) ?? null
     if (!pair) return
     setSavingChildId(editingChildId)
     try {
@@ -310,7 +342,8 @@ export function NatalDeliveryList({
       // PRESERVANDO a liberação (justificativa) que veio no registro atual —
       // delete + create perderia a justificativa gravada no modal de
       // Elegibilidade (migração 0056). delivered_at = agora (a entrega é agora;
-      // a vigência do ano ativo avalia por essa data).
+      // a vigência do ano ativo avalia por essa data). current vem de
+      // registroByChild (SEM filtro de data) — sem colisão de índice único.
       if (current) await natalEntregasCriancaService.delete(current.id)
       await natalEntregasCriancaService.create({
         childId: pair.child.id,
@@ -353,7 +386,10 @@ export function NatalDeliveryList({
     // Situação de elegibilidade do ano letivo ATIVO — MESMA regra do modal de
     // Elegibilidade (computeNatalChildSituacao, services/natalEligibility.ts).
     const sit = computeNatalChildSituacao(child, ageRef, year, salaAMinAge, minPct, pctByChild)
-    const liberada = entregasAno.find((e) => e.child_id === child.id) ?? null
+    // Liberação vale pela existência do registro, SEM filtro de data
+    // (v0.0.374): registro gravado fora da vigência do ano ativo continua
+    // exibindo o selo "Elegível justificado" e mantendo a criança na lista.
+    const liberada = registroByChild.get(child.id) ?? null
 
     return (
       <li

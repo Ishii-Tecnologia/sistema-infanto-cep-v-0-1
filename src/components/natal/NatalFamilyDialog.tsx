@@ -273,12 +273,14 @@ export function NatalFamilyDialog({
   // Mapa child_id -> liberação (registro em natal_entregas_criancas, regra
   // v0.0.350/354): exibe na ficha se a criança está LIBERADA e a justificativa
   // ("Elegível justificado"). Somente leitura — sem alterar a lógica.
+  // v0.0.374: SEM filtro de vigência — a liberação é um ato cadastral feito no
+  // presente e vale pela existência do registro, mesmo gravada fora do
+  // intervalo Início→Encerramento do ano letivo ativo.
   const liberadaByChild = useMemo(() => {
     const map = new Map<string, NatalEntregaCrianca>()
-    // Somente marcações do ano letivo ATIVO (mesma regra única de vigência).
-    for (const e of entregasCriancasAno) map.set(e.child_id, e)
+    for (const e of entregasCriancas) map.set(e.child_id, e)
     return map
-  }, [entregasCriancasAno])
+  }, [entregasCriancas])
   const deliveredActive = useMemo(
     () => activeChildren.filter((c) => deliveredIds.has(c.id)).length,
     [activeChildren, deliveredIds],
