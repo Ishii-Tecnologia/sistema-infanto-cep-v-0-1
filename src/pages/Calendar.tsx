@@ -36,6 +36,7 @@ import {
   Settings2,
   Edit2,
   Check,
+  Copy,
   X,
   Trash2,
   ShieldAlert,
@@ -648,8 +649,17 @@ export default function CalendarPage() {
                       }
                       const displayNum =
                         matchedLesson?.session_number || (sab.tipo === 'letivo' ? letivoSeq : null)
+                      // Plano da sala selecionada no seletor: a lista mostra o
+                      // conteúdo DA SALA ESCOLHIDA (título/objetivo), não só o
+                      // tema central do sábado.
+                      const salaPlan = matchedLesson
+                        ? (matchedLesson.plans || []).find((p) => p.classroom === selectedSala)
+                        : undefined
                       const displayTema =
-                        sab.descricao || matchedLesson?.central_theme || 'Tema não definido'
+                        salaPlan?.title?.trim() ||
+                        sab.descricao ||
+                        matchedLesson?.central_theme ||
+                        'Tema não definido'
 
                       return (
                         <div
@@ -740,6 +750,11 @@ export default function CalendarPage() {
                           {matchedLesson?.thematic_block && (
                             <p className="text-[11px] text-muted-foreground mt-0.5 whitespace-pre-line">
                               Bloco: {matchedLesson.thematic_block}
+                            </p>
+                          )}
+                          {salaPlan?.objective && (
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 whitespace-pre-line line-clamp-2">
+                              {salaPlan.objective}
                             </p>
                           )}
                           {!matchedLesson && (sab.tipo === 'evento' || isRecesso) && (
@@ -852,6 +867,29 @@ export default function CalendarPage() {
           <div className="lg:col-span-7 space-y-4">
             {selectedLesson ? (
               <div className="space-y-4">
+                {/* Resultado da última cópia de planos entre salas */}
+                {copyResult && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg border border-emerald-200 bg-emerald-50/70 dark:bg-emerald-950/30 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200">
+                    <Check className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
+                    <p className="flex-1">
+                      {copyResult.copied === 1
+                        ? '1 sábado copiado'
+                        : `${copyResult.copied} sábados copiados`}{' '}
+                      de <strong>{salaName(copyResult.from)}</strong> para{' '}
+                      <strong>{salaName(copyResult.to)}</strong>. Os planos da sala de destino
+                      receberam título, objetivo, abordagem e materiais da sala de origem.
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setCopyResult(null)}
+                      className="h-6 w-6 p-0 text-emerald-700 hover:text-emerald-900"
+                      aria-label="Fechar aviso de cópia"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )}
                 <Card className="border-indigo-100 dark:border-indigo-950 shadow-sm">
                   <CardHeader className="bg-indigo-50/40 dark:bg-indigo-950/20 pb-4 border-b">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -974,6 +1012,26 @@ export default function CalendarPage() {
                                   </p>
                                 </div>
 
+                                {/* Cópia da Lista de Sábados Letivos: copia da
+                                   sala selecionada no seletor da esquerda para
+                                   esta aba (sala destino). */}
+                                {cId !== selectedSala && (
+                                  <div className="pt-1">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={copying}
+                                      onClick={() => setCopyTargetSala(cId)}
+                                      className="h-7 text-[11px] border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                                      title={`Copia título, objetivo, abordagem e materiais de todos os sábados de ${salaName(selectedSala)} para ${badge.name}`}
+                                    >
+                                      <Copy className="h-3.5 w-3.5 mr-1" />
+                                      Copiar &quot;Lista de Sábados Letivos&quot; da Sala{' '}
+                                      {salaName(selectedSala)}
+                                    </Button>
+                                  </div>
+                                )}
+
                                 <div>
                                   <span className="text-[11px] font-semibold text-muted-foreground uppercase">
                                     Objetivo Pedagógico
@@ -1002,8 +1060,22 @@ export default function CalendarPage() {
                                 </div>
                               </div>
                             ) : (
-                              <div className="p-6 text-center text-muted-foreground text-xs">
-                                Nenhum plano cadastrado para a {badge.name}.
+                              <div className="p-6 text-center text-muted-foreground text-xs space-y-3">
+                                <p>Nenhum plano cadastrado para a {badge.name}.</p>
+                                {cId !== selectedSala && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={copying}
+                                    onClick={() => setCopyTargetSala(cId)}
+                                    className="h-7 text-[11px] border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                                    title={`Copia título, objetivo, abordagem e materiais de todos os sábados de ${salaName(selectedSala)} para ${badge.name}`}
+                                  >
+                                    <Copy className="h-3.5 w-3.5 mr-1" />
+                                    Copiar &quot;Lista de Sábados Letivos&quot; da Sala{' '}
+                                    {salaName(selectedSala)}
+                                  </Button>
+                                )}
                               </div>
                             )}
                           </TabsContent>
@@ -1409,6 +1481,71 @@ export default function CalendarPage() {
               className="bg-rose-600 hover:bg-rose-700 text-white"
             >
               {deletingYear ? 'Excluindo...' : 'Excluir Definitivamente'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: confirmação da cópia da Lista de Sábados Letivos entre salas */}
+      <Dialog
+        open={copyTargetSala !== null}
+        onOpenChange={(open) => {
+          if (!open && !copying) {
+            setCopyTargetSala(null)
+          }
+        }}
+      >
+        <DialogContent
+          className="max-w-md"
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300">
+              <Copy className="h-4 w-4" />
+              Copiar Lista de Sábados Letivos
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Os planos de aula de todos os sábados serão copiados{' '}
+              <strong>
+                de {copyTargetSala ? salaName(selectedSala) : ''} para{' '}
+                {copyTargetSala ? salaName(copyTargetSala) : ''}
+              </strong>
+              .
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="py-2 space-y-3 text-xs">
+            <div className="p-3 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-lg text-amber-900 dark:text-amber-200">
+              <p className="font-semibold text-xs mb-1 flex items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                Atenção: os planos da sala de destino serão sobrescritos
+              </p>
+              <p className="text-[11px] leading-relaxed">
+                Em cada sábado com plano na {copyTargetSala ? salaName(selectedSala) : ''}, o{' '}
+                <strong>título, objetivo, abordagem e materiais</strong> de{' '}
+                {copyTargetSala ? salaName(copyTargetSala) : ''} serão substituídos pelo conteúdo da
+                sala de origem. As datas dos sábados e a chamada de presença não são alteradas.
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCopyTargetSala(null)}
+              disabled={copying}
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleConfirmCopy}
+              disabled={copying}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {copying ? 'Copiando...' : 'Copiar Planos'}
             </Button>
           </DialogFooter>
         </DialogContent>
