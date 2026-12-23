@@ -6,11 +6,13 @@ import { schoolYearService } from '@/services/schoolYear'
 import { Lesson, Child, ClassroomId, Attendance, AttendanceStatus, Family, Guardian } from '@/types'
 import { photoDisplayUrl } from '@/services/photos'
 
-/** Dia seguinte em ISO (YYYY-MM-DD) — limite exclusivo de data. */
-const nextIsoDay = (isoDate: string): string => {
-  const dt = new Date(`${isoDate}T12:00:00Z`)
-  dt.setUTCDate(dt.getUTCDate() + 1)
-  return dt.toISOString().split('T')[0]
+/** Divide uma lista em lotes de no máximo `size` itens. */
+function chunk<T>(list: T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < list.length; i += size) {
+    out.push(list.slice(i, i + size))
+  }
+  return out
 }
 
 export interface AttendanceReportFilter {
@@ -129,32 +131,59 @@ export const attendanceReportService = {
       : Promise.resolve([])
 
     // Vigência do ano letivo ativo (mesma fonte do Calendário): registro único
-    // e barato, lido antes para restringir a consulta de presenças — o maior
-    // volume da página — ao período Início → Encerramento. Sem intervalo
+    // e barato, lido antes para restringir as aulas consideradas. Sem intervalo
     // configurado, usa 01/01 a 31/12 do próprio ano.
     const anoRec = await schoolYearService.getByAno(year)
     const startIso = anoRec?.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : `${year}-01-01`
     const endIso = anoRec?.data_fim ? toIsoDateOnly(anoRec.data_fim) : `${year}-12-31`
-    // Limite superior exclusivo (dia seguinte) para não perder presenças cuja
-    // aula cai exatamente na data de encerramento (date é timestamp).
-    const attendanceFilter = `lesson_id.date >= "${startIso}" && lesson_id.date < "${nextIsoDay(endIso)}"`
 
-    const [calendarResult, children, attendances, salaDGuardians] = await Promise.all([
+    const [calendarResult, children, salaDGuardians] = await Promise.all([
       loadCalendarSaturdays(year),
       pb.collection('children').getFullList<Child>({
         filter: childFilter,
         sort: 'name',
         expand: 'family_id',
       }),
-      pb.collection('attendances').getFullList<Attendance>({
-        filter: attendanceFilter,
-        sort: 'created',
-        expand: 'child_id,guardian_id,lesson_id',
-      }),
       guardiansPromise,
     ])
 
-    return { lessons: calendarResult.lessons, children, attendances, salaDGuardians }
+    // Aulas do Calendário dentro da vigência do ano (fonte idêntica a
+    // /calendario e /presenca) — e NÃO filtro por relação (lesson_id.date) na
+    // consulta de presenças: neste backend o filtro de retro-relação SEM o
+    // operador "?" casa de forma inconsistente (Anabella Pereira dos Santos,
+    // com presença na aula de 06/03/2027 dentro da vigência, aparecia com 0
+    // presenças no relatório). O join é feito aqui, em memória: as presenças
+    // contadas são exatamente as das aulas do Calendário, à prova de falhas de
+    // sintaxe de filtro do SDK.
+    const lessons = calendarResult.lessons.filter((lesson) => {
+      const rawDate = lesson.date ? lesson.date.slice(0, 10) : ''
+      if (!rawDate) return false
+      return rawDate >= startIso && rawDate <= endIso
+    })
+
+    // Presenças: TODAS as aulas envolvidas, em uma consulta por lesson_id
+    // (campo direto — sem relação no filtro). Consultas em lotes de 50 IDs
+    // mantêm a URL dentro dos limites; o agrupamento em memória dispensa o
+    // expand de lesson_id (o join já foi feito acima) e o expand pesado das
+    // relações child/guardian.
+    const attendanceLists = await Promise.all(
+      chunk(
+        lessons.map((l) => l.id),
+        50,
+      ).map((chunkIds) =>
+        pb
+          .collection('attendances')
+          .getFullList<Attendance>({
+            filter: chunkIds.map((id) => `lesson_id = "${id}"`).join(' || '),
+            sort: 'created',
+            requestKey: null,
+          })
+          .catch(() => [] as Attendance[]),
+      ),
+    )
+    const attendances = attendanceLists.flat()
+
+    return { lessons, children, attendances, salaDGuardians }
   },
 
   /**

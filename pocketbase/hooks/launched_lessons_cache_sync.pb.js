@@ -9,6 +9,12 @@
 //   delete de attendances        -> se a aula/sala ficou sem nenhuma presença,
 //                                   remove a linha do cache
 //
+// ATENÇÃO (v0.0.399): onRecordAfterCreate/Update/Delete são nomes LEGADOS,
+// pré-v0.23 — no PocketBase v0.36 eles NUNCA disparam e o cache ficava parado
+// desde o backfill da migração 0046 (nenhum lançamento novo de 15/12/2026 em
+// diante entrava no cache e o seletor de /presenca sugeria a aula errada).
+// Reescrito com os hooks v0.23+ (onRecordCreate/Update/Delete + e.next()).
+//
 // Cobertura completa: o bulk da chamada (/ceps/attendance-bulk) grava presenças
 // dentro de uma transação e dispara os hooks padrão de create/update do
 // PocketBase — este hook roda para cada linha gravada lá também.
@@ -19,8 +25,12 @@
 // IMPORTANTE (limitação da JSVM do PocketBase): callbacks rodam em um pool de
 // VMs separado — NADA de escopo top-level pode ser referenciado dentro deles.
 // Sempre chama e.next() (nunca retorna sem repassar ao próximo handler).
+// (onRecord* sem "After" = hook ANTES da operação persistir: para create/update
+// é seguro, a linha da presença já está no registro; para delete, a checagem
+// "ainda restam presenças?" precisa ignorar a linha que está sendo apagada —
+// por isso compara também o id do registro.)
 //
-onRecordAfterCreate((e) => {
+onRecordCreate((e) => {
   try {
     const rec = e.record
     const lessonId = rec.getString('lesson_id') || ''
@@ -49,7 +59,7 @@ onRecordAfterCreate((e) => {
   e.next()
 }, 'attendances')
 
-onRecordAfterUpdate((e) => {
+onRecordUpdate((e) => {
   try {
     const rec = e.record
     const lessonId = rec.getString('lesson_id') || ''
@@ -78,7 +88,7 @@ onRecordAfterUpdate((e) => {
   e.next()
 }, 'attendances')
 
-onRecordAfterDelete((e) => {
+onRecordDelete((e) => {
   try {
     const rec = e.record
     const lessonId = rec.getString('lesson_id') || ''
@@ -91,7 +101,13 @@ onRecordAfterDelete((e) => {
     try {
       remaining = app.findRecordsByFilter(
         'attendances',
-        'lesson_id = "' + lessonId + '" && classroom = "' + classroom + '"',
+        'lesson_id = "' +
+          lessonId +
+          '" && classroom = "' +
+          classroom +
+          '" && id != "' +
+          rec.id +
+          '"',
         '',
         1,
         0,
