@@ -1,8 +1,17 @@
 import pb from '@/lib/pocketbase/client'
 import { getClassroomScope, classroomScopeToChildFilter } from '@/services/classroomScope'
 import { loadCalendarSaturdays } from '@/services/calendarSaturdays'
+import { toIsoDateOnly } from '@/services/calendarGenerator'
+import { schoolYearService } from '@/services/schoolYear'
 import { Lesson, Child, ClassroomId, Attendance, AttendanceStatus, Family, Guardian } from '@/types'
 import { photoDisplayUrl } from '@/services/photos'
+
+/** Dia seguinte em ISO (YYYY-MM-DD) — limite exclusivo de data. */
+const nextIsoDay = (isoDate: string): string => {
+  const dt = new Date(`${isoDate}T12:00:00Z`)
+  dt.setUTCDate(dt.getUTCDate() + 1)
+  return dt.toISOString().split('T')[0]
+}
 
 export interface AttendanceReportFilter {
   classroomId: ClassroomId | 'ALL'
@@ -85,6 +94,11 @@ export const attendanceReportService = {
   /**
    * Carrega os dados brutos necessários para relatórios:
    * Aulas, Crianças ativas, Chamadas registradas e Responsáveis da Sala D.
+   *
+   * Presenças: restritas à vigência do ano letivo ativo — MESMA fonte de
+   * loadCalendarSaturdays (ano_letivo: Início → Encerramento). Sem intervalo
+   * configurado, usa 01/01 a 31/12 do ano. O filtro é via relação
+   * (lesson_id.date), pois attendances não tem campo de data.
    */
   async loadReportData(year?: number): Promise<{
     lessons: Lesson[]
@@ -114,6 +128,17 @@ export const attendanceReportService = {
         })
       : Promise.resolve([])
 
+    // Vigência do ano letivo ativo (mesma fonte do Calendário): registro único
+    // e barato, lido antes para restringir a consulta de presenças — o maior
+    // volume da página — ao período Início → Encerramento. Sem intervalo
+    // configurado, usa 01/01 a 31/12 do próprio ano.
+    const anoRec = await schoolYearService.getByAno(year)
+    const startIso = anoRec?.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : `${year}-01-01`
+    const endIso = anoRec?.data_fim ? toIsoDateOnly(anoRec.data_fim) : `${year}-12-31`
+    // Limite superior exclusivo (dia seguinte) para não perder presenças cuja
+    // aula cai exatamente na data de encerramento (date é timestamp).
+    const attendanceFilter = `lesson_id.date >= "${startIso}" && lesson_id.date < "${nextIsoDay(endIso)}"`
+
     const [calendarResult, children, attendances, salaDGuardians] = await Promise.all([
       loadCalendarSaturdays(year),
       pb.collection('children').getFullList<Child>({
@@ -122,6 +147,7 @@ export const attendanceReportService = {
         expand: 'family_id',
       }),
       pb.collection('attendances').getFullList<Attendance>({
+        filter: attendanceFilter,
         sort: 'created',
         expand: 'child_id,guardian_id,lesson_id',
       }),
