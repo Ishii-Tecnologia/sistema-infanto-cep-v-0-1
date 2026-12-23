@@ -108,7 +108,7 @@ export const attendanceReportService = {
     attendances: Attendance[]
     salaDGuardians: Guardian[]
     /** Nº de aulas cujas presenças não puderam ser carregadas (falha de rede/429). */
-    attendancesLoadFailures?: number
+    attendanceLoadFailures?: number
     /** True quando não há registro de ano_letivo para o ano pedido (vigência padrão). */
     anoLetivoNaoEncontrado?: boolean
   }> {
@@ -144,6 +144,9 @@ export const attendanceReportService = {
     const anoRec = await schoolYearService.getByAno(year)
     const startIso = anoRec?.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : `${year}-01-01`
     const endIso = anoRec?.data_fim ? toIsoDateOnly(anoRec.data_fim) : `${year}-12-31`
+    // Ano sem registro em ano_letivo: a vigência usada é a padrão (01/01→31/12)
+    // e a página avisa o operador — pode explicar números menores que o esperado.
+    const anoLetivoNaoEncontrado = !anoRec
 
     const [calendarResult, children, salaDGuardians] = await Promise.all([
       loadCalendarSaturdays(year),
@@ -227,7 +230,14 @@ export const attendanceReportService = {
     }
     const attendances = [...attendancesById.values()]
 
-    return { lessons, children, attendances, salaDGuardians, attendancesLoadFailures }
+    return {
+      lessons,
+      children,
+      attendances,
+      salaDGuardians,
+      attendanceLoadFailures,
+      anoLetivoNaoEncontrado,
+    }
   },
 
   /**

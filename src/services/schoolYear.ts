@@ -120,6 +120,7 @@ export const schoolYearService = {
     try {
       return await pb.collection('ano_letivo').getFirstListItem<AnoLetivo>(`ano=${ano}`, {
         expand: 'replicado_de',
+        requestKey: null,
       })
     } catch (_) {
       return null
@@ -203,6 +204,7 @@ export const schoolYearService = {
       filter: `ano_letivo_id = "${anoLetivoId}"`,
       sort: 'data',
       expand: 'lesson_id',
+      requestKey: null,
     })
   },
 
@@ -234,6 +236,7 @@ export const schoolYearService = {
     return pb.collection('janela_feriado').getFullList<JanelaFeriado>({
       filter: `ano_letivo_id = "${anoLetivoId}"`,
       sort: 'data_inicio',
+      requestKey: null,
     })
   },
 

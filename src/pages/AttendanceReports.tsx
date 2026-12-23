@@ -251,6 +251,12 @@ export default function AttendanceReportsPage() {
     try {
       if (!reportYearEffective) return
       setLoading(true)
+      // INVALIDAÇÃO PRÉVIA: ao trocar de ano (ou em falha), os números do ano
+      // anterior não podem continuar renderizando sob o rótulo do novo ano —
+      // era a origem do "0 presenças herdado" ao reabrir o relatório.
+      setRawData({ lessons: [], children: [], attendances: [] })
+      setSalaDGuardians([])
+      setLaunchedLessonIds(new Set())
       // Responsáveis da Sala D já vêm do loadReportData (mesma consulta/escopo):
       // não se busca de novo.
       // Crianças ativas (escopo do operador) já vêm do loadReportData: não há
@@ -269,11 +275,32 @@ export default function AttendanceReportsPage() {
       )
       setSalaDGuardians(data.salaDGuardians)
       setLaunchedLessonIds(new Set(launchedIds))
+      if (data.anoLetivoNaoEncontrado) {
+        // Ano sem registro em ano_letivo: vigência padrão (01/01→31/12) usada
+        // nas presenças — o operador precisa saber para interpretar os números.
+        toast({
+          title: 'Sistema Infanto-CEP',
+          description: `Ano letivo ${reportYearEffective} não encontrado: usando o ano inteiro como período dos relatórios.`,
+          variant: 'destructive',
+        })
+      }
+      if ((data.attendanceLoadFailures || 0) > 0) {
+        toast({
+          title: 'Sistema Infanto-CEP',
+          description: `${data.attendanceLoadFailures} aula(s) tiveram as presenças recarregadas parcialmente. Reabra o relatório para atualizar os números.`,
+          variant: 'destructive',
+        })
+      }
     } catch (err: any) {
+      // Falha (ex.: sessão expirada propagada como 401): NADA do ano anterior
+      // permanece na tela — rawData já foi invalidado no início da carga.
       console.error('Erro ao carregar dados do relatório:', err)
       toast({
         title: 'Sistema Infanto-CEP',
-        description: 'Não foi possível carregar os dados dos relatórios.',
+        description:
+          err?.status === 401
+            ? 'Sessão expirada. Faça login novamente para recarregar os dados.'
+            : 'Não foi possível carregar os dados dos relatórios.',
         variant: 'destructive',
       })
     } finally {

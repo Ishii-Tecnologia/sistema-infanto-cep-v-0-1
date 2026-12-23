@@ -23,8 +23,9 @@ export const lessonService = {
       pb.collection('lessons').getFullList<Lesson>({
         filter,
         sort: 'date',
+        requestKey: null,
       }),
-      pb.collection('lesson_plans').getFullList<LessonPlan>(),
+      pb.collection('lesson_plans').getFullList<LessonPlan>({ requestKey: null }),
     ])
     const planMap = new Map<string, LessonPlan[]>()
     for (const p of plans) {
@@ -40,9 +41,10 @@ export const lessonService = {
   },
 
   async getById(id: string): Promise<Lesson> {
-    const lesson = await pb.collection('lessons').getOne<Lesson>(id)
+    const lesson = await pb.collection('lessons').getOne<Lesson>(id, { requestKey: null })
     const plans = await pb.collection('lesson_plans').getFullList<LessonPlan>({
       filter: `lesson_id = "${id}"`,
+      requestKey: null,
     })
     return {
       ...lesson,
