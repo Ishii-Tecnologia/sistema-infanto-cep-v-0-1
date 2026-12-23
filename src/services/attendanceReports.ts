@@ -3,8 +3,18 @@ import { getClassroomScope, classroomScopeToChildFilter } from '@/services/class
 import { loadCalendarSaturdays } from '@/services/calendarSaturdays'
 import { toIsoDateOnly } from '@/services/calendarGenerator'
 import { schoolYearService } from '@/services/schoolYear'
-import { Lesson, Child, ClassroomId, Attendance, AttendanceStatus, Family, Guardian } from '@/types'
+import {
+  Lesson,
+  Child,
+  ClassroomId,
+  ClassroomInfo,
+  Attendance,
+  AttendanceStatus,
+  Family,
+  Guardian,
+} from '@/types'
 import { photoDisplayUrl } from '@/services/photos'
+import { expectedClassroomForChild } from '@/lib/childRoomPlacement'
 
 /** Divide uma lista em lotes de no máximo `size` itens. */
 function chunk<T>(list: T[], size: number): T[][] {
@@ -110,6 +120,10 @@ export const attendanceReportService = {
     attendanceLoadFailures?: number
     /** True quando não há registro de ano_letivo para o ano pedido (vigência padrão). */
     anoLetivoNaoEncontrado?: boolean
+    /** Faixas etárias das salas (system_settings.classrooms) usadas na classificação. */
+    classrooms?: ClassroomInfo[]
+    /** Data base das idades (age_base_date do ano letivo; fallback 01/03 do ano). */
+    ageBaseDate?: string
   }> {
     // FONTE ÚNICA: sábados letivos do Calendário (mesma definição de /calendario
     // e /presenca). Aulas do relatório = lessons nas datas tipo='letivo'
@@ -143,11 +157,25 @@ export const attendanceReportService = {
     const anoRec = await schoolYearService.getByAno(year)
     const startIso = anoRec?.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : `${year}-01-01`
     const endIso = anoRec?.data_fim ? toIsoDateOnly(anoRec.data_fim) : `${year}-12-31`
+    // Data base das idades: age_base_date do ano letivo pedido, com fallback
+    // 01/03 dele — MESMA referência que a chamada (/presenca) usa para montar
+    // o roster da sala.
+    const ageBaseDate = anoRec?.age_base_date
+      ? toIsoDateOnly(anoRec.age_base_date)
+      : `${year}-03-01`
     // Ano sem registro em ano_letivo: a vigência usada é a padrão (01/01→31/12)
     // e a página avisa o operador — pode explicar números menores que o esperado.
     const anoLetivoNaoEncontrado = !anoRec
 
-    const [calendarResult, children, salaDGuardians] = await Promise.all([
+    // Faixas etárias das salas: MESMA configuração que a chamada usa para
+    // classificar cada criança na sala da sua faixa etária.
+    const classroomsPromise: Promise<ClassroomInfo[]> = pb
+      .collection('system_settings')
+      .getFirstListItem<{ value: ClassroomInfo[] }>("key='classrooms'")
+      .then((s) => (Array.isArray(s?.value) ? s.value : []))
+      .catch(() => [])
+
+    const [calendarResult, children, salaDGuardians, classrooms] = await Promise.all([
       loadCalendarSaturdays(year),
       pb.collection('children').getFullList<Child>({
         filter: childFilter,
@@ -156,6 +184,7 @@ export const attendanceReportService = {
         requestKey: null,
       }),
       guardiansPromise,
+      classroomsPromise,
     ])
 
     // Aulas do Calendário dentro da vigência do ano (fonte idêntica a
@@ -236,6 +265,8 @@ export const attendanceReportService = {
       salaDGuardians,
       attendanceLoadFailures,
       anoLetivoNaoEncontrado,
+      classrooms,
+      ageBaseDate,
     }
   },
 
@@ -256,6 +287,10 @@ export const attendanceReportService = {
       children: Child[]
       attendances: Attendance[]
       salaDGuardians?: Guardian[]
+      /** Faixas etárias das salas (de loadReportData) p/ classificar o roster. */
+      classrooms?: ClassroomInfo[]
+      /** Data base das idades (age_base_date do ano letivo). */
+      ageBaseDate?: string
     },
     filter: AttendanceReportFilter,
   ): AttendanceReportData {
@@ -289,8 +324,31 @@ export const attendanceReportService = {
     // Aulas ativas do período (desconsiderando aulas com status 'canceled')
     const activeLessons = filteredLessons.filter((l) => l.status !== 'canceled')
 
-    // 2. Filtrar crianças pela sala escolhida
-    const filteredChildren = children.filter((child) => {
+    // 2. Filtrar crianças pela sala escolhida — MESMA LISTA DA CHAMADA
+    // (/presenca): classificação por idade na data base do ano letivo
+    // (expectedClassroomForChild, MESMO serviço de filterChildrenForClassroomRoster),
+    // e NÃO pelo campo classroom gravado, que pode estar desatualizado. Fora de
+    // qualquer faixa ("Pré", menor que a Idade Mín. da Sala A) a criança NÃO
+    // entra em nenhuma sala — igual na chamada. Sem configuração de salas
+    // disponível, cai no campo gravado (comportamento antigo).
+    const hasRosterConfig =
+      Array.isArray(rawData.classrooms) && rawData.classrooms.length > 0 && !!filter.year
+    const childrenForFilter: Child[] = hasRosterConfig
+      ? children
+          .map((child) => ({
+            child,
+            expected: expectedClassroomForChild(
+              child,
+              rawData.classrooms as ClassroomInfo[],
+              filter.year as number,
+              rawData.ageBaseDate,
+            ),
+          }))
+          .filter((entry) => entry.expected !== null)
+          .map((entry) => ({ ...entry.child, classroom: entry.expected as ClassroomId }))
+      : children
+
+    const filteredChildren = childrenForFilter.filter((child) => {
       if (filter.classroomId === 'ALL') return true
       return child.classroom === filter.classroomId
     })

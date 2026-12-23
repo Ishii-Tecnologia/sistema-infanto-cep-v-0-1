@@ -14,7 +14,7 @@ import {
   StudentSizesReportItem,
   SizeMissingFilter,
 } from '@/services/generalReports'
-import { ClassroomId, Child, Guardian } from '@/types'
+import { ClassroomId, ClassroomInfo, Child, Guardian } from '@/types'
 import { formatClassroomAgeRange, formatDate, getClassroomBadge } from '@/lib/academic'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -187,6 +187,8 @@ export default function AttendanceReportsPage() {
     lessons: any[]
     children: any[]
     attendances: any[]
+    classrooms?: ClassroomInfo[]
+    ageBaseDate?: string
   }>({ lessons: [], children: [], attendances: [] })
   const [allChildren, setAllChildren] = useState<Child[]>([])
   const [salaDGuardians, setSalaDGuardians] = useState<Guardian[]>([])
