@@ -49,8 +49,9 @@ import { NatalPctProvider, useNatalPct } from '@/contexts/NatalPctContext'
  * v0.0.235: a página é envolvida em NatalPctProvider, que busca os percentuais
  * de presença UMA vez (cache em memória enquanto a página vive) — o modal da
  * família consome o mapa pronto, sem buscas por abertura (regra de cálculo
- * intacta: services/natalPctLocal.ts). Um botão "Atualizar" refaz a busca
- * (presenças novas lançadas durante o dia aparecem sem sair da página).
+ * intacta: services/natalPctLocal.ts). O botão "Atualizar" que existia para
+ * refazer a busca foi retirado (item 1, v0.0.389): recarregar a página refaz
+ * a busca completa.
  *
  * Vigência (v0.0.359): TODAS as informações de entrega (selo de árvore e
  * contador "X de Y") consideram SOMENTE entregas dentro do intervalo
@@ -66,7 +67,7 @@ function FestaNatalPageInner() {
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Family | null>(null)
   /** Lista de entrega por CRIANÇA (v0.0.287): marcações individuais carregadas
-      na abertura da página e refrescadas pelo botão "Atualizar". */
+      na abertura da página. */
   const [entregasCriancas, setEntregasCriancas] = useState<NatalEntregaCrianca[]>([])
   const [deliveryListOpen, setDeliveryListOpen] = useState(false)
   /** Lista de elegibilidade das crianças (sacolinha de Natal) — v0.0.345+. */
@@ -80,9 +81,8 @@ function FestaNatalPageInner() {
     Pick<NatalEntrega, 'family_id' | 'delivered_at'>[]
   >([])
   const { allowed: canLaunch, loading: accessLoading } = useFestaNatalAccess()
-  // Cache dos percentuais de presença (buscado UMA vez no mount, refrescável
-  // pelo botão "Atualizar"). O modal da família apenas o consome — sem novas
-  // requisições por abertura (v0.0.235).
+  // Cache dos percentuais de presença (buscado UMA vez no mount). O modal da
+  // família apenas o consome — sem novas requisições por abertura (v0.0.235).
   useNatalPct()
 
   // Intervalo do ano letivo ATIVO (regra única em services/natalEntregas.ts):
@@ -182,14 +182,13 @@ function FestaNatalPageInner() {
     // v0.0.249: fechar a ficha NÃO refaz o fetch completo de famílias +
     // entregas (era a maior lentidão depois de lançar). A página já recebeu
     // onEntregasChanged do modal, que atualizou apenas o selo "Ok" da família
-    // afetada. O botão "Atualizar" segue disponível para um refetch completo.
+    // afetada.
   }
 
   /**
    * Selo "Ok" atualizado pelo modal (lançou/excluiu sacolinha): ajusta APENAS o
    * id da família afetada no Set em memória — sem refetch de famílias, sem
-   * refetch de entregas, sem flash na lista. O botão "Atualizar" continua
-   * disponível para quem quiser recarregar tudo.
+   * refetch de entregas, sem flash na lista.
    */
   const handleEntregasChanged = (familyId: string, hasEntregas: boolean) => {
     // Lançamento novo = hoje (dentro da vigência); excluiu a última => família
@@ -224,7 +223,7 @@ function FestaNatalPageInner() {
                 </Badge>
                 <Badge variant="outline" className="gap-1.5 text-xs">
                   <Baby className="h-3.5 w-3.5" aria-hidden="true" />
-                  {totalChildren} {totalChildren === 1 ? 'criança' : 'crianças'}
+                  {totalChildren} {totalChildren === 1 ? 'c' : 'crianças'}
                 </Badge>
                 {/* Ano letivo ativo ao lado da quantidade de crianças (pedido
                     do usuário) — mesmo padrão de badge do modal de

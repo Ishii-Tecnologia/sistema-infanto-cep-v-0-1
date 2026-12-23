@@ -222,8 +222,8 @@ export function NatalFamilyDialog({
    * Percentuais + mínimo + data de referência vêm do CACHE DA PÁGINA
    * (contexts/NatalPctContext.tsx), buscado UMA vez no mount de /festa-natal —
    * v0.0.235. A regra v0.0.229 (recarregar dados ao abrir o diálogo) continua
-   * cumprida: o provider refaz a busca completa no mount da página, e o botão
-   * "Atualizar" da página permite refrescar sem sair dela. Em caso de falha no
+   * cumprida: o provider refaz a busca completa no mount da página (recarregar
+   * a página refresca — o botão "Atualizar" foi retirado). Em caso de falha no
    * primeiro carregamento, o cache preserva o estado de erro e a página avisa;
    * os dados anteriores nunca são zerados silenciosamente.
    */

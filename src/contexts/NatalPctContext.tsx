@@ -30,7 +30,8 @@ import { fetchNatalAttendancePctLocal } from '@/services/natalPctLocal'
  *
  * A regra v0.0.229 de recarregar dados ao abrir o diálogo é cumprida pelo
  * refetch no MOUNT da página (dados frescos a cada entrada em /festa-natal).
- * Um botão "Atualizar" na página permite refazer a busca sem recarregar o app.
+ * O botão "Atualizar" da página foi retirado (v0.0.389): recarregar a página
+ * refaz a busca.
  *
  * O cache vive no provider (montado pela página /festa-natal): ao sair da
  * página ele é descartado, e ao voltar é recarregado do zero.
@@ -51,7 +52,7 @@ export interface NatalPctState {
   refreshing: boolean
   /** true quando a última tentativa de carregamento falhou (cache vazio). */
   error: boolean
-  /** Refaz a busca completa (botão "Atualizar" da página). */
+  /** Refaz a busca completa (sem botão na página — exposto para reuso futuro). */
   refresh: () => void
 }
 
