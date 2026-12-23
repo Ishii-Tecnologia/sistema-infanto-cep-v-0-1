@@ -241,13 +241,20 @@ export default function AttendanceReportsPage() {
       setLoading(true)
       // Responsáveis da Sala D já vêm do loadReportData (mesma consulta/escopo):
       // não se busca de novo.
-      const [data, childrenList, launchedIds] = await Promise.all([
+      // Crianças ativas (escopo do operador) já vêm do loadReportData: não há
+      // segunda consulta. Ordena por sala e nome, como o antigo loadActiveChildren.
+      const [data, launchedIds] = await Promise.all([
         attendanceReportService.loadReportData(schoolYear.year),
-        generalReportsService.loadActiveChildren(),
         attendanceService.getAllLaunchedLessonIds().catch(() => [] as string[]),
       ])
       setRawData(data)
-      setAllChildren(childrenList)
+      setAllChildren(
+        [...data.children].sort(
+          (a, b) =>
+            (a.classroom || '').localeCompare(b.classroom || '') ||
+            a.name.localeCompare(b.name, 'pt-BR'),
+        ),
+      )
       setSalaDGuardians(data.salaDGuardians)
       setLaunchedLessonIds(new Set(launchedIds))
     } catch (err: any) {
