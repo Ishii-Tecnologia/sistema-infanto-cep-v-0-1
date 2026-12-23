@@ -110,6 +110,7 @@ export const attendanceReportService = {
       ? pb.collection('guardians').getFullList<Guardian>({
           filter: 'participa_sala_aula = true',
           sort: 'name',
+          expand: 'family_id',
         })
       : Promise.resolve([])
 

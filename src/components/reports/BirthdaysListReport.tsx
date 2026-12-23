@@ -20,8 +20,7 @@ import { SortableTableHead, SortDirection } from '@/components/reports/SortableT
 
 interface BirthdaysListReportProps {
   students: StudentsByClassroomReportItem[]
-  selectedMonth: number | 'ALL'
-  onMonthChange: (month: number | 'ALL') => void
+  selectedMonths: number[]
   includeGuardians: boolean
   onIncludeGuardiansChange: (checked: boolean) => void
   selectedClassroom: ClassroomId | 'ALL'
@@ -67,8 +66,7 @@ function getBirthdayParts(birthDateStr?: string) {
 
 export function BirthdaysListReport({
   students,
-  selectedMonth,
-  onMonthChange,
+  selectedMonths,
   includeGuardians,
   onIncludeGuardiansChange,
   selectedClassroom,
@@ -92,7 +90,7 @@ export function BirthdaysListReport({
     let list = students.filter((s) => {
       const parts = getBirthdayParts(s.birth_date)
       if (parts.day === 0 || parts.month === 0) return false
-      if (selectedMonth !== 'ALL' && parts.month !== selectedMonth) return false
+      if (selectedMonths.length > 0 && !selectedMonths.includes(parts.month)) return false
       return true
     })
 
@@ -132,19 +130,25 @@ export function BirthdaysListReport({
         case 'day':
         default:
           // Dia dentro do mês escolhido; em "Todos os meses", mês depois dia
-          valA = selectedMonth === 'ALL' ? partsA.month * 100 + partsA.day : partsA.day
-          valB = selectedMonth === 'ALL' ? partsB.month * 100 + partsB.day : partsB.day
+          valA = selectedMonths.length !== 1 ? partsA.month * 100 + partsA.day : partsA.day
+          valB = selectedMonths.length !== 1 ? partsB.month * 100 + partsB.day : partsB.day
       }
 
       if (valA < valB) return sortDir === 'asc' ? -1 : 1
       if (valA > valB) return sortDir === 'asc' ? 1 : -1
       return a.name.localeCompare(b.name, 'pt-BR')
     })
-  }, [students, selectedMonth, searchQuery, sortKey, sortDir])
+  }, [students, selectedMonths, searchQuery, sortKey, sortDir])
 
   const childCount = filtered.filter((s) => s.personKind !== 'guardian').length
   const guardianCount = filtered.length - childCount
-  const monthLabel = selectedMonth === 'ALL' ? 'Todos os Meses' : MONTH_LABELS[selectedMonth - 1]
+  const monthLabel =
+    selectedMonths.length === 0
+      ? 'Todos os Meses'
+      : [...selectedMonths]
+          .sort((a, b) => a - b)
+          .map((n) => MONTH_LABELS[n - 1])
+          .join(', ')
 
   return (
     <div className="space-y-6">

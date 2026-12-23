@@ -151,7 +151,8 @@ export default function AttendanceReportsPage() {
   const [sizeMissingFilter, setSizeMissingFilter] = useState<SizeMissingFilter>('all')
 
   // Filtros da Lista de Aniversariantes
-  const [birthdayMonth, setBirthdayMonth] = useState<number | 'ALL'>(new Date().getMonth() + 1)
+  // Meses marcados na Lista de Aniversariantes. Lista vazia = ano completo.
+  const [birthdayMonths, setBirthdayMonths] = useState<number[]>([new Date().getMonth() + 1])
   const [includeGuardians, setIncludeGuardians] = useState<boolean>(false) // default: só crianças
   const [allGuardians, setAllGuardians] = useState<Guardian[]>([])
   const [birthdaysLoading, setBirthdaysLoading] = useState(false)
@@ -238,15 +239,16 @@ export default function AttendanceReportsPage() {
     try {
       if (!schoolYear.year) return
       setLoading(true)
-      const [data, childrenList, guardiansList, launchedIds] = await Promise.all([
+      // Responsáveis da Sala D já vêm do loadReportData (mesma consulta/escopo):
+      // não se busca de novo.
+      const [data, childrenList, launchedIds] = await Promise.all([
         attendanceReportService.loadReportData(schoolYear.year),
         generalReportsService.loadActiveChildren(),
-        generalReportsService.loadSalaDGuardians(),
         attendanceService.getAllLaunchedLessonIds().catch(() => [] as string[]),
       ])
       setRawData(data)
       setAllChildren(childrenList)
-      setSalaDGuardians(guardiansList)
+      setSalaDGuardians(data.salaDGuardians)
       setLaunchedLessonIds(new Set(launchedIds))
     } catch (err: any) {
       console.error('Erro ao carregar dados do relatório:', err)
@@ -612,9 +614,12 @@ export default function AttendanceReportsPage() {
               <div>
                 <span className="font-semibold text-slate-700">Mês: </span>
                 <span className="text-slate-900 font-bold">
-                  {birthdayMonth === 'ALL'
+                  {birthdayMonths.length === 0
                     ? 'Todos os Meses (Ano Completo)'
-                    : MONTH_NAMES.find((m) => m.value === birthdayMonth)?.label || birthdayMonth}
+                    : [...birthdayMonths]
+                        .sort((a, b) => a - b)
+                        .map((n) => MONTH_NAMES.find((m) => Number(m.value) === n)?.label || n)
+                        .join(', ')}
                 </span>
               </div>
               <div>
@@ -1035,29 +1040,47 @@ export default function AttendanceReportsPage() {
             {/* Filtros específicos da Lista de Aniversariantes */}
             {reportCategory === 'birthdays_list' && (
               <>
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <fieldset className="space-y-1">
+                  <legend className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Mês do Aniversário
-                  </Label>
-                  <Select
-                    value={String(birthdayMonth)}
-                    onValueChange={(val) => setBirthdayMonth(val === 'ALL' ? 'ALL' : Number(val))}
-                  >
-                    <SelectTrigger className="h-9 text-xs">
-                      <SelectValue placeholder="Selecione o mês" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL" className="text-xs font-bold text-fuchsia-700">
-                        Todos os Meses (Ano Completo)
-                      </SelectItem>
-                      {MONTH_NAMES_FULL.map((m) => (
-                        <SelectItem key={m.value} value={String(m.value)} className="text-xs">
+                  </legend>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MONTH_NAMES_FULL.map((m) => {
+                      const n = Number(m.value)
+                      const active = birthdayMonths.includes(n)
+                      return (
+                        <Button
+                          key={m.value}
+                          type="button"
+                          size="sm"
+                          variant={active ? 'default' : 'outline'}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setBirthdayMonths((prev) =>
+                              prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n],
+                            )
+                          }
+                          className="h-8 text-xs px-2.5"
+                        >
                           {m.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                        </Button>
+                      )
+                    })}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 text-xs px-2.5 font-bold text-fuchsia-700"
+                      onClick={() => setBirthdayMonths([])}
+                      disabled={birthdayMonths.length === 0}
+                    >
+                      Limpar (ano completo)
+                    </Button>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Marque um ou mais meses. Nenhum marcado = todos os meses.
+                  </p>
+                </fieldset>
 
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -1671,8 +1694,7 @@ export default function AttendanceReportsPage() {
       {reportCategory === 'birthdays_list' && (
         <BirthdaysListReport
           students={birthdaysData}
-          selectedMonth={birthdayMonth}
-          onMonthChange={setBirthdayMonth}
+          selectedMonths={birthdayMonths}
           includeGuardians={includeGuardians}
           onIncludeGuardiansChange={setIncludeGuardians}
           selectedClassroom={selectedClassroom}

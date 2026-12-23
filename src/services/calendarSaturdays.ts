@@ -24,20 +24,31 @@ const lastSaturdayOfNovemberFallback = (year: number): string => {
  * (lessons) correspondentes às datas de sábado LETIVO, já com planos por sala.
  *
  * Sábados de recesso/feriado/evento NÃO viram aula — não há chamada a lançar.
+ *
+ * Desempenho: as aulas do ano são buscadas em paralelo com a leitura do ano
+ * letivo, e sábados + janelas são lidos em paralelo (mesmas consultas, sem
+ * alterar o resultado).
  */
 export async function loadCalendarSaturdays(
   anoNum: number,
 ): Promise<{ sabs: SabadoLetivo[]; lessons: Lesson[] }> {
+  // Não depende do ano letivo: dispara já. O catch evita rejeição não tratada
+  // caso a leitura do ano falhe antes do await abaixo.
+  const allLessonsPromise = lessonService.getAll(anoNum)
+  allLessonsPromise.catch(() => {})
+
   const anoRec: AnoLetivo | null = await schoolYearService.getByAno(anoNum)
   let sabs: SabadoLetivo[] = []
   if (anoRec) {
-    const allSabs = await schoolYearService.getSabados(anoRec.id)
+    const [allSabs, janelas] = await Promise.all([
+      schoolYearService.getSabados(anoRec.id),
+      schoolYearService.getJanelas(anoRec.id).catch(() => []),
+    ])
     const startIso = anoRec.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : ''
     const endIso = anoRec.data_fim
       ? toIsoDateOnly(anoRec.data_fim)
       : lastSaturdayOfNovemberFallback(anoRec.ano)
     if (startIso && endIso) {
-      const janelas = await schoolYearService.getJanelas(anoRec.id).catch(() => [])
       const janelaDates = new Set(
         janelas.flatMap((j) => {
           const ini = j.data_inicio ? toIsoDateOnly(j.data_inicio) : ''
@@ -69,7 +80,7 @@ export async function loadCalendarSaturdays(
     sabs.filter((s) => s.tipo === 'letivo').map((s) => (s.data ? toIsoDateOnly(s.data) : '')),
   )
   // Aulas (lessons) nos sábados letivos — a mesma lista que o Calendário deriva.
-  const allLessons = await lessonService.getAll(anoNum)
+  const allLessons = await allLessonsPromise
   const lessons = allLessons.filter((l) => l.date && letivoDates.has(l.date.slice(0, 10)))
 
   return { sabs, lessons }
