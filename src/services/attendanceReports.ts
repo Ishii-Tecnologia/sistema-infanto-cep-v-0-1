@@ -107,6 +107,10 @@ export const attendanceReportService = {
     children: Child[]
     attendances: Attendance[]
     salaDGuardians: Guardian[]
+    /** Nº de aulas cujas presenças não puderam ser carregadas (falha de rede/429). */
+    attendancesLoadFailures?: number
+    /** True quando não há registro de ano_letivo para o ano pedido (vigência padrão). */
+    anoLetivoNaoEncontrado?: boolean
   }> {
     // FONTE ÚNICA: sábados letivos do Calendário (mesma definição de /calendario
     // e /presenca). Aulas do relatório = lessons nas datas tipo='letivo'
@@ -115,6 +119,9 @@ export const attendanceReportService = {
     if (!year) {
       return { lessons: [], children: [], attendances: [], salaDGuardians: [] }
     }
+    // Falhas de carga de presenças contadas (e não engolidas): a página avisa
+    // quando > 0, para nenhum "0 presenças" aparecer silenciosamente.
+    let attendanceLoadFailures = 0
     const scope = getClassroomScope(pb.authStore.record as any)
     const scopeFilter = classroomScopeToChildFilter(scope)
     const childFilter = ['active = true', scopeFilter].filter(Boolean).join(' && ')
@@ -127,6 +134,7 @@ export const attendanceReportService = {
           filter: 'participa_sala_aula = true',
           sort: 'name',
           expand: 'family_id',
+          requestKey: null,
         })
       : Promise.resolve([])
 
@@ -143,6 +151,7 @@ export const attendanceReportService = {
         filter: childFilter,
         sort: 'name',
         expand: 'family_id',
+        requestKey: null,
       }),
       guardiansPromise,
     ])
@@ -173,15 +182,23 @@ export const attendanceReportService = {
     // banco (caso Anabella Pereira dos Santos, aula 06/03/2027 Sala A).
     // Agora: lote menor e, em caso de falha, repetição aula a aula; erros
     // ficam registrados no console em vez de sumirem.
+    // Sem `sort` no attendances: a ordem é irrelevante (o join é em memória por
+    // lesson_id+child_id e a dedup é por id) e o campo usado no sort pode não
+    // existir em alguma cópia do banco — um 400 aqui derrubaria o lote inteiro
+    // e zeraria as presenças silenciosamente.
     const fetchAttendancesForLesson = async (lessonId: string): Promise<Attendance[]> => {
       try {
         return await pb.collection('attendances').getFullList<Attendance>({
           filter: `lesson_id = "${lessonId}"`,
-          sort: 'created',
           requestKey: null,
         })
       } catch (err) {
+        const status = (err as any)?.status || (err as any)?.statusCode
+        // Sessão expirada (401): propaga — engolir aqui esconderia o problema
+        // e exibiria 0 presenças com a chamada lançada no banco.
+        if (status === 401) throw err
         console.error(`Falha ao carregar presenças da aula ${lessonId}:`, err)
+        attendanceLoadFailures++
         return []
       }
     }
@@ -190,7 +207,6 @@ export const attendanceReportService = {
       try {
         return await pb.collection('attendances').getFullList<Attendance>({
           filter: chunkIds.map((id) => `lesson_id = "${id}"`).join(' || '),
-          sort: 'created',
           requestKey: null,
         })
       } catch (err) {
@@ -211,7 +227,7 @@ export const attendanceReportService = {
     }
     const attendances = [...attendancesById.values()]
 
-    return { lessons, children, attendances, salaDGuardians }
+    return { lessons, children, attendances, salaDGuardians, attendancesLoadFailures }
   },
 
   /**
