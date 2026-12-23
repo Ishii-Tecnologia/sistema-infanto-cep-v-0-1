@@ -67,7 +67,7 @@ import { NatalSacolinhaReport } from '@/components/reports/NatalSacolinhaReport'
 import { BirthdaysListReport } from '@/components/reports/BirthdaysListReport'
 import { SortableTableHead, SortDirection } from '@/components/reports/SortableTableHead'
 import { natalEntregasService, NatalEntrega } from '@/services/natalEntregas'
-import { lessonService } from '@/services/lessons'
+import { attendanceService } from '@/services/lessons'
 import { Checkbox } from '@/components/ui/checkbox'
 import { getClassroomScope, childInScope, familyInScope } from '@/services/classroomScope'
 import pb from '@/lib/pocketbase/client'
@@ -242,7 +242,7 @@ export default function AttendanceReportsPage() {
         attendanceReportService.loadReportData(schoolYear.year),
         generalReportsService.loadActiveChildren(),
         generalReportsService.loadSalaDGuardians(),
-        lessonService.getAllLaunchedLessonIds().catch(() => [] as string[]),
+        attendanceService.getAllLaunchedLessonIds().catch(() => [] as string[]),
       ])
       setRawData(data)
       setAllChildren(childrenList)
