@@ -970,7 +970,11 @@ export default function CalendarPage() {
                         {(['A', 'B', 'C', 'D'] as ClassroomId[]).map((cId) => {
                           const room = classrooms.find((c) => c.id === cId)
                           return (
-                            <TabsTrigger key={cId} value={cId} className="truncate text-xs px-1">
+                            <TabsTrigger
+                              key={cId}
+                              value={cId}
+                              className="truncate text-xs px-1 data-[state=active]:bg-green-100 data-[state=active]:text-green-900 dark:data-[state=active]:bg-green-900/40 dark:data-[state=active]:text-green-200"
+                            >
                               {room?.name || `Sala ${cId}`}
                             </TabsTrigger>
                           )
