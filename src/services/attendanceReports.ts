@@ -162,26 +162,54 @@ export const attendanceReportService = {
     })
 
     // Presenças: TODAS as aulas envolvidas, em uma consulta por lesson_id
-    // (campo direto — sem relação no filtro). Consultas em lotes de 50 IDs
-    // mantêm a URL dentro dos limites; o agrupamento em memória dispensa o
+    // (campo direto — sem relação no filtro). Consultas em lotes de 25 IDs
+    // mantêm a URL bem dentro dos limites; o agrupamento em memória dispensa o
     // expand de lesson_id (o join já foi feito acima) e o expand pesado das
     // relações child/guardian.
-    const attendanceLists = await Promise.all(
-      chunk(
-        lessons.map((l) => l.id),
-        50,
-      ).map((chunkIds) =>
-        pb
-          .collection('attendances')
-          .getFullList<Attendance>({
-            filter: chunkIds.map((id) => `lesson_id = "${id}"`).join(' || '),
-            sort: 'created',
-            requestKey: null,
-          })
-          .catch(() => [] as Attendance[]),
-      ),
-    )
-    const attendances = attendanceLists.flat()
+    //
+    // À PROVA DE FALHA SILENCIOSA: antes, um lote que falhasse (URL longa,
+    // 429, timeout) era engolido por `.catch(() => [])` e o relatório exibia
+    // 0 presenças para TODAS as crianças — mesmo com a chamada lançada no
+    // banco (caso Anabella Pereira dos Santos, aula 06/03/2027 Sala A).
+    // Agora: lote menor e, em caso de falha, repetição aula a aula; erros
+    // ficam registrados no console em vez de sumirem.
+    const fetchAttendancesForLesson = async (lessonId: string): Promise<Attendance[]> => {
+      try {
+        return await pb.collection('attendances').getFullList<Attendance>({
+          filter: `lesson_id = "${lessonId}"`,
+          sort: 'created',
+          requestKey: null,
+        })
+      } catch (err) {
+        console.error(`Falha ao carregar presenças da aula ${lessonId}:`, err)
+        return []
+      }
+    }
+
+    const fetchAttendanceChunk = async (chunkIds: string[]): Promise<Attendance[]> => {
+      try {
+        return await pb.collection('attendances').getFullList<Attendance>({
+          filter: chunkIds.map((id) => `lesson_id = "${id}"`).join(' || '),
+          sort: 'created',
+          requestKey: null,
+        })
+      } catch (err) {
+        console.error('Falha no lote de presenças; repetindo aula a aula:', err)
+        const perLesson = await Promise.all(chunkIds.map(fetchAttendancesForLesson))
+        return perLesson.flat()
+      }
+    }
+
+    const lessonIds = lessons.map((l) => l.id)
+    const attendanceLists = await Promise.all(chunk(lessonIds, 25).map(fetchAttendanceChunk))
+
+    // Dedup por id: garante que nenhuma chamada conte em dobro e que a lista
+    // final tenha exatamente um registro por linha do banco.
+    const attendancesById = new Map<string, Attendance>()
+    for (const att of attendanceLists.flat()) {
+      if (att && att.id) attendancesById.set(att.id, att)
+    }
+    const attendances = [...attendancesById.values()]
 
     return { lessons, children, attendances, salaDGuardians }
   },
