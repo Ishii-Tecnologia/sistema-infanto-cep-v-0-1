@@ -52,6 +52,10 @@ export const ChildAttendanceDetailModal: React.FC<ChildAttendanceDetailModalProp
                   <img
                     src={summary.photoUrl}
                     alt={summary.childName}
+                    loading="lazy"
+                    decoding="async"
+                    width={40}
+                    height={40}
                     className="h-full w-full object-cover"
                   />
                 ) : (

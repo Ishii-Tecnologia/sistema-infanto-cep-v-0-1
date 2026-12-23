@@ -327,8 +327,12 @@ export function BirthdaysListReport({
                           <div className="h-7 w-7 rounded-full overflow-hidden bg-slate-200 border shrink-0">
                             {photoDisplayUrl(person) ? (
                               <img
-                                src={photoDisplayUrl(person)!}
+                                src={photoDisplayUrl(person, '100x100')!}
                                 alt={person.name}
+                                loading="lazy"
+                                decoding="async"
+                                width={28}
+                                height={28}
                                 className="h-full w-full object-cover"
                               />
                             ) : (

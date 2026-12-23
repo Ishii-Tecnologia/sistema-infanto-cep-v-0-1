@@ -1062,8 +1062,10 @@ export default function FamiliesPage() {
                           >
                             {photoDisplayUrl(c) ? (
                               <img
-                                src={photoDisplayUrl(c)!}
+                                src={photoDisplayUrl(c, '100x100')!}
                                 alt={c.name}
+                                loading="lazy"
+                                decoding="async"
                                 className="h-full w-full object-cover"
                               />
                             ) : (
@@ -1237,8 +1239,10 @@ export default function FamiliesPage() {
                         >
                           {photoDisplayUrl(g) ? (
                             <img
-                              src={photoDisplayUrl(g)!}
+                              src={photoDisplayUrl(g, '100x100')!}
                               alt={g.name}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover"
                             />
                           ) : (
@@ -1374,8 +1378,10 @@ export default function FamiliesPage() {
                               >
                                 {photoDisplayUrl(c) ? (
                                   <img
-                                    src={photoDisplayUrl(c)!}
+                                    src={photoDisplayUrl(c, '100x100')!}
                                     alt={c.name}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="h-full w-full object-cover"
                                   />
                                 ) : (

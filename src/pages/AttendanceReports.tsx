@@ -1384,6 +1384,10 @@ export default function AttendanceReportsPage() {
                                     <img
                                       src={child.photoUrl}
                                       alt={child.childName}
+                                      loading="lazy"
+                                      decoding="async"
+                                      width={32}
+                                      height={32}
                                       className="h-full w-full object-cover"
                                     />
                                   ) : (

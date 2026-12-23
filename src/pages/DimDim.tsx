@@ -386,8 +386,12 @@ export default function DimDimPage() {
                       <div className="h-8 w-8 rounded-full overflow-hidden bg-slate-200 shrink-0">
                         {photoDisplayUrl(child) ? (
                           <img
-                            src={photoDisplayUrl(child)!}
+                            src={photoDisplayUrl(child, '100x100')!}
                             alt={child.name}
+                            loading="lazy"
+                            decoding="async"
+                            width={32}
+                            height={32}
                             className="h-full w-full object-cover"
                           />
                         ) : (

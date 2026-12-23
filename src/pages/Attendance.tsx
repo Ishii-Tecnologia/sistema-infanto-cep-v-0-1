@@ -692,8 +692,12 @@ export default function AttendancePage() {
                           className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                         >
                           <img
-                            src={photoDisplayUrl(child)!}
+                            src={photoDisplayUrl(child, '100x100')!}
                             alt={child.name}
+                            loading="lazy"
+                            decoding="async"
+                            width={40}
+                            height={40}
                             className="h-full w-full object-cover"
                           />
                         </button>
@@ -850,6 +854,10 @@ export default function AttendancePage() {
                             <img
                               src={photoDisplayUrl(g.guardian, '100x100')!}
                               alt={rosterParticipantName(g)}
+                              loading="lazy"
+                              decoding="async"
+                              width={40}
+                              height={40}
                               className="h-full w-full object-cover"
                             />
                           </button>

@@ -361,8 +361,12 @@ export function StudentsByClassroomReport({
                               <div className="h-7 w-7 rounded-full overflow-hidden bg-slate-200 border shrink-0">
                                 {photoDisplayUrl(student) ? (
                                   <img
-                                    src={photoDisplayUrl(student)!}
+                                    src={photoDisplayUrl(student, '100x100')!}
                                     alt={student.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    width={28}
+                                    height={28}
                                     className="h-full w-full object-cover"
                                   />
                                 ) : (
