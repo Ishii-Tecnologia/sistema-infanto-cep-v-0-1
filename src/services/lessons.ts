@@ -106,6 +106,19 @@ export const lessonService = {
   async updatePlan(planId: string, data: Partial<LessonPlan>): Promise<LessonPlan> {
     return pb.collection('lesson_plans').update<LessonPlan>(planId, data)
   },
+
+  /** Cria um plano de aula avulso para uma sala (usado ao copiar planos). */
+  async createPlan(lessonId: string, data: Partial<LessonPlan>): Promise<LessonPlan> {
+    return pb.collection('lesson_plans').create<LessonPlan>({
+      lesson_id: lessonId,
+      classroom: data.classroom || 'A',
+      title: data.title || '',
+      objective: data.objective || '',
+      approach: data.approach || '',
+      materials: data.materials || '',
+      notes: data.notes || '',
+    })
+  },
 }
 
 export const attendanceService = {

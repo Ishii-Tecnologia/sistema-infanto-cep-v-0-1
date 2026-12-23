@@ -44,7 +44,10 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import YearHolidaysPanel from '@/components/YearHolidaysPanel'
 import { FestaNatalSaturdayCard } from '@/components/calendar/FestaNatalSaturdayCard'
-import { toIsoDateOnly } from '@/services/calendarGenerator'
+import { loadCalendarSaturdays } from '@/services/calendarSaturdays'
+import { getFriendlySyncErrorMessage } from '@/lib/pocketbase/errors'
+import { copyClassroomPlans } from '@/services/copyClassroomPlans'
+import { applySaturdayDateRotation } from '@/services/lessonsDateRotation'
 
 export default function CalendarPage() {
   const { toast } = useToast()
@@ -100,6 +103,17 @@ export default function CalendarPage() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false)
   const [deletingYear, setDeletingYear] = useState(false)
 
+  // Lista de Sábados separada por sala: sala selecionada na listagem
+  const [selectedSala, setSelectedSala] = useState<ClassroomId>('A')
+  // Cópia de planos entre salas: sala destino escolhida + confirmação
+  const [copyTargetSala, setCopyTargetSala] = useState<ClassroomId | null>(null)
+  const [copying, setCopying] = useState(false)
+  const [copyResult, setCopyResult] = useState<{
+    from: ClassroomId
+    to: ClassroomId
+    copied: number
+  } | null>(null)
+
   useEffect(() => {
     setEditingClassrooms(classrooms)
   }, [classrooms])
@@ -122,57 +136,12 @@ export default function CalendarPage() {
   const loadYearData = async (anoNum: number) => {
     try {
       setLoading(true)
-      // 1. Busca ano_letivo pelo ano
-      const anoRec = await schoolYearService.getByAno(anoNum)
-      setCurrentAnoLetivo(anoRec)
-
-      let sabs: SabadoLetivo[] = []
-      if (anoRec) {
-        const allSabs = await schoolYearService.getSabados(anoRec.id)
-        // Defesa extra: a lista do Calendário NÃO exibe sábados fora do
-        // intervalo Início → Encerramento do ano letivo (ex.: dezembro/2027,
-        // fora desde a sincronização excluir essas linhas), a menos que a data
-        // pertença a uma janela de feriado configurada para o ano.
-        const startIso = anoRec.data_inicio ? toIsoDateOnly(anoRec.data_inicio) : ''
-        const endIso = anoRec.data_fim
-          ? toIsoDateOnly(anoRec.data_fim)
-          : lastSaturdayOfNovemberFallback(anoRec.ano)
-        if (startIso && endIso) {
-          const janelas = await schoolYearService.getJanelas(anoRec.id).catch(() => [])
-          const janelaDates = new Set(
-            janelas.flatMap((j) => {
-              const ini = j.data_inicio ? toIsoDateOnly(j.data_inicio) : ''
-              const fim = j.data_fim ? toIsoDateOnly(j.data_fim) : ''
-              const dates: string[] = []
-              if (ini && fim) {
-                let cur = ini
-                while (cur <= fim && dates.length < 400) {
-                  dates.push(cur)
-                  cur = nextIsoDay(cur)
-                }
-              } else if (ini) {
-                dates.push(ini)
-              }
-              return dates
-            }),
-          )
-          sabs = allSabs.filter((s) => {
-            const d = s.data ? toIsoDateOnly(s.data) : ''
-            if (!d) return true
-            // Mantém: dentro do intervalo letivo (letivos E janelas de
-            // recesso/feriado internas, ex. julho) OU fora do intervalo mas
-            // coberto por janela configurada. Fora do intervalo sem janela
-            // (ex. dezembro/2027) NÃO aparece em absoluto.
-            return (d >= startIso && d <= endIso) || janelaDates.has(d)
-          })
-        } else {
-          sabs = allSabs
-        }
-      }
+      // Fonte ÚNICA dos sábados (compartilhada com /presenca): ano letivo +
+      // aulas derivadas dos sábados LETIVOS, com a defesa de intervalo
+      // Início → Encerramento / janelas de feriado.
+      const { sabs, lessons: data } = await loadCalendarSaturdays(anoNum)
+      setCurrentAnoLetivo(await schoolYearService.getByAno(anoNum))
       setSabadosLetivos(sabs)
-
-      // 2. Busca aulas (lessons) correspondentes
-      const data = await lessonService.getAll(anoNum)
       setLessons(data)
       if (sabs.length > 0) {
         // Encontra a lesson do primeiro sábado letivo ou primeira lesson
@@ -312,6 +281,34 @@ export default function CalendarPage() {
   const handleOpenClassroomsModal = () => {
     setEditingClassrooms(JSON.parse(JSON.stringify(classrooms)))
     setClassroomsModalOpen(true)
+  }
+
+  const salaName = (id: ClassroomId) => classrooms.find((c) => c.id === id)?.name || `Sala ${id}`
+
+  const handleConfirmCopy = async () => {
+    if (!copyTargetSala || !selectedLesson) return
+    const source = selectedSala
+    const target = copyTargetSala
+    try {
+      setCopying(true)
+      const res = await copyClassroomPlans(lessons, source, target)
+      setCopyResult({ from: source, to: target, copied: res.copied })
+      // Recarrega a fonte única (sábados + aulas + planos por sala)
+      await loadYearData(selectedYearNum)
+      toast({
+        title: 'Planos copiados!',
+        description: `${res.copied} ${res.copied === 1 ? 'sábado copiado' : 'sábados copiados'} de ${salaName(source)} para ${salaName(target)} no Sistema Infanto-CEP.`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao copiar planos',
+        description: getFriendlySyncErrorMessage(err, 'cópia de planos de aula'),
+        variant: 'destructive',
+      })
+    } finally {
+      setCopying(false)
+      setCopyTargetSala(null)
+    }
   }
 
   const handleSaveClassrooms = async () => {
@@ -598,13 +595,34 @@ export default function CalendarPage() {
           {/* Coluna da Esquerda: Lista de Sábados do Ano (Read-Only) */}
           <div className="lg:col-span-5 space-y-3">
             <Card className="h-[700px] flex flex-col">
-              <CardHeader className="p-4 border-b">
+              <CardHeader className="p-4 border-b space-y-3">
                 <CardTitle className="text-sm font-bold flex items-center justify-between">
                   <span>Lista de Sábados Letivos</span>
                   <span className="text-xs text-muted-foreground font-normal">
                     {lessons.length > 0 ? lessons.length : sabadosLetivos.length} encontros
                   </span>
                 </CardTitle>
+                {/* Separar por sala: o usuário escolhe a sala cujos planos quer ver listados */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="sabados-sala" className="text-xs font-semibold shrink-0">
+                    Sala:
+                  </Label>
+                  <Select
+                    value={selectedSala}
+                    onValueChange={(val) => setSelectedSala(val as ClassroomId)}
+                  >
+                    <SelectTrigger id="sabados-sala" className="h-8 w-[200px] text-xs">
+                      <SelectValue placeholder="Sala" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {classrooms.map((c) => (
+                        <SelectItem key={c.id} value={c.id} className="text-xs">
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </CardHeader>
 
               <CardContent className="p-2 flex-1 overflow-y-auto space-y-1.5">

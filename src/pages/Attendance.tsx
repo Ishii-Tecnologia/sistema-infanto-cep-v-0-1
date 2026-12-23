@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { lessonService, attendanceService } from '@/services/lessons'
+import { attendanceService } from '@/services/lessons'
+import { loadCalendarSaturdays } from '@/services/calendarSaturdays'
 import { childService, familyService } from '@/services/families'
 import { photoDisplayUrl } from '@/services/photos'
 import {
@@ -168,14 +169,18 @@ export default function AttendancePage() {
       selectedClassroom === 'D' ? familyService.getAll('all') : Promise.resolve([] as Family[])
 
     Promise.all([
-      lessonService.getAll(schoolYear.year),
+      // Mesma fonte do Calendário (/calendario): sábados do ano letivo (com a
+      // defesa de intervalo Início → Encerramento / janelas de feriado) e as
+      // aulas correspondentes aos sábados LETIVOS — mesmos sábados, mesma
+      // situação (letivo/cancelado/recesso).
+      loadCalendarSaturdays(schoolYear.year),
       attendanceService.getLaunchedLessonIds(selectedClassroom),
       familiesPromise,
       // Lista da chamada: crianças da sala, sem expand (a ficha usa só os
       // campos escalares) — o expand de família pesava sem necessidade.
       childService.getAll(selectedClassroom, classroomScope),
     ])
-      .then(([data, launchedIds, allFamilies, classChildren]) => {
+      .then(([{ lessons: data }, launchedIds, allFamilies, classChildren]) => {
         if (cancelled) return
         setLessons(data)
         // Chamada lista somente crianças dentro da faixa etária da sala — idade

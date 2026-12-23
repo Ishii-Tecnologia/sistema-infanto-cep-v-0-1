@@ -100,6 +100,15 @@ export function getFriendlySyncErrorMessage(error: unknown, contexto: string): s
   return `Não foi possível concluir a sincronização do ${contexto}. Tente novamente em instantes.`
 }
 
+export function withFriendlySyncError<T>(
+  fn: () => Promise<T>,
+  contexto = 'calendário',
+): Promise<T> {
+  return fn().catch((err) => {
+    throw new Error(getFriendlySyncErrorMessage(err, contexto))
+  })
+}
+
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
