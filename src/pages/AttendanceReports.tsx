@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react'
+
 import { useAcademic } from '@/contexts/AcademicContext'
 import { useAuth } from '@/contexts/AuthContext'
 import {
@@ -66,6 +67,7 @@ import { NatalSacolinhaReport } from '@/components/reports/NatalSacolinhaReport'
 import { BirthdaysListReport } from '@/components/reports/BirthdaysListReport'
 import { SortableTableHead, SortDirection } from '@/components/reports/SortableTableHead'
 import { natalEntregasService, NatalEntrega } from '@/services/natalEntregas'
+import { lessonService } from '@/services/lessons'
 import { Checkbox } from '@/components/ui/checkbox'
 import { getClassroomScope, childInScope, familyInScope } from '@/services/classroomScope'
 import pb from '@/lib/pocketbase/client'
@@ -199,6 +201,8 @@ export default function AttendanceReportsPage() {
   }>({ lessons: [], children: [], attendances: [] })
   const [allChildren, setAllChildren] = useState<Child[]>([])
   const [salaDGuardians, setSalaDGuardians] = useState<Guardian[]>([])
+  // IDs das aulas com presença já lançada (mesma definição de "lançada" de /presenca)
+  const [launchedLessonIds, setLaunchedLessonIds] = useState<Set<string>>(new Set())
 
   // Carrega TODOS os responsáveis (para a Lista de Aniversariantes)
   const fetchGuardians = async () => {
@@ -234,14 +238,16 @@ export default function AttendanceReportsPage() {
     try {
       if (!schoolYear.year) return
       setLoading(true)
-      const [data, childrenList, guardiansList] = await Promise.all([
+      const [data, childrenList, guardiansList, launchedIds] = await Promise.all([
         attendanceReportService.loadReportData(schoolYear.year),
         generalReportsService.loadActiveChildren(),
         generalReportsService.loadSalaDGuardians(),
+        lessonService.getAllLaunchedLessonIds().catch(() => [] as string[]),
       ])
       setRawData(data)
       setAllChildren(childrenList)
       setSalaDGuardians(guardiansList)
+      setLaunchedLessonIds(new Set(launchedIds))
     } catch (err: any) {
       console.error('Erro ao carregar dados do relatório:', err)
       toast({
@@ -414,10 +420,6 @@ export default function AttendanceReportsPage() {
         case 'date':
           valA = a.date
           valB = b.date
-          break
-        case 'centralTheme':
-          valA = a.centralTheme.toLowerCase()
-          valB = b.centralTheme.toLowerCase()
           break
         case 'isCanceled':
           valA = a.isCanceled ? 1 : 0
@@ -1464,14 +1466,6 @@ export default function AttendanceReportsPage() {
                           Sábado / Aula
                         </SortableTableHead>
                         <SortableTableHead
-                          columnKey="centralTheme"
-                          currentSortKey={lessonsSortKey}
-                          currentDirection={lessonsSortDir}
-                          onSort={handleLessonsSort}
-                        >
-                          Tema Central
-                        </SortableTableHead>
-                        <SortableTableHead
                           columnKey="isCanceled"
                           currentSortKey={lessonsSortKey}
                           currentDirection={lessonsSortDir}
@@ -1556,19 +1550,6 @@ export default function AttendanceReportsPage() {
                               </div>
                             </TableCell>
 
-                            <TableCell>
-                              <div className="max-w-xs">
-                                <p className="font-semibold text-slate-900 dark:text-slate-100 leading-tight">
-                                  {lesson.centralTheme}
-                                </p>
-                                {lesson.thematicBlock && (
-                                  <p className="text-[10px] text-muted-foreground mt-0.5">
-                                    Bloco: {lesson.thematicBlock}
-                                  </p>
-                                )}
-                              </div>
-                            </TableCell>
-
                             <TableCell className="text-center">
                               {isCanceled ? (
                                 <Badge
@@ -1577,12 +1558,19 @@ export default function AttendanceReportsPage() {
                                 >
                                   <Ban className="h-3 w-3 mr-1" /> Cancelada
                                 </Badge>
-                              ) : (
+                              ) : launchedLessonIds.has(lesson.lessonId) ? (
                                 <Badge
                                   variant="outline"
                                   className="text-[10px] border-emerald-300 text-emerald-800 bg-emerald-50"
                                 >
                                   Realizada
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] border-sky-300 text-sky-800 bg-sky-50 dark:border-sky-700 dark:text-sky-300 dark:bg-sky-950/40"
+                                >
+                                  Agendada
                                 </Badge>
                               )}
                             </TableCell>
@@ -1637,7 +1625,7 @@ export default function AttendanceReportsPage() {
 
                       {sortedLessonSummaries.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                          <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                             Nenhuma aula cadastrada para o período selecionado.
                           </TableCell>
                         </TableRow>

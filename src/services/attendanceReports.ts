@@ -92,7 +92,13 @@ export const attendanceReportService = {
     attendances: Attendance[]
     salaDGuardians: Guardian[]
   }> {
-    const filter = year ? `year = ${year}` : ''
+    // FONTE ÚNICA: sábados letivos do Calendário (mesma definição de /calendario
+    // e /presenca). Aulas do relatório = lessons nas datas tipo='letivo'
+    // dentro da vigência do ano letivo ativo — não canceladas aqui (o
+    // processReport mantém canceladas como linha informativa).
+    if (!year) {
+      return { lessons: [], children: [], attendances: [], salaDGuardians: [] }
+    }
     const scope = getClassroomScope(pb.authStore.record as any)
     const scopeFilter = classroomScopeToChildFilter(scope)
     const childFilter = ['active = true', scopeFilter].filter(Boolean).join(' && ')
@@ -107,11 +113,8 @@ export const attendanceReportService = {
         })
       : Promise.resolve([])
 
-    const [lessons, children, attendances, salaDGuardians] = await Promise.all([
-      pb.collection('lessons').getFullList<Lesson>({
-        filter,
-        sort: 'date',
-      }),
+    const [calendarResult, children, attendances, salaDGuardians] = await Promise.all([
+      loadCalendarSaturdays(year),
       pb.collection('children').getFullList<Child>({
         filter: childFilter,
         sort: 'name',
@@ -124,7 +127,7 @@ export const attendanceReportService = {
       guardiansPromise,
     ])
 
-    return { lessons, children, attendances, salaDGuardians }
+    return { lessons: calendarResult.lessons, children, attendances, salaDGuardians }
   },
 
   /**
