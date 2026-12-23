@@ -578,8 +578,8 @@ export default function CalendarPage() {
               Nenhum sábado letivo para o ano {selectedYearNum}
             </h3>
             <p className="text-xs text-muted-foreground">
-              O ano letivo selecionado ainda não possui sábados gerados na fonte única de verdade.
-              Configure as datas institucionais ou replique do ano anterior.
+              O ano letivo selecionado ainda não possui sábados gerados. Configure as datas
+              institucionais ou replique do ano anterior.
             </p>
           </div>
           <div className="pt-2">

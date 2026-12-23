@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { getClassroomScope, classroomScopeToChildFilter } from '@/services/classroomScope'
+import { loadCalendarSaturdays } from '@/services/calendarSaturdays'
 import { Lesson, Child, ClassroomId, Attendance, AttendanceStatus, Family, Guardian } from '@/types'
 import { photoDisplayUrl } from '@/services/photos'
 

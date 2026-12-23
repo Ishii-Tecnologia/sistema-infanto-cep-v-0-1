@@ -204,6 +204,51 @@ export const attendanceService = {
   },
 
   /**
+   * IDs das aulas com presença já lançada em QUALQUER sala — mesma definição
+   * de "lançada" da tela /presenca (≥ 1 registro de presença na aula+sala).
+   * Usa a rota GET /ceps/launched-lessons sem parâmetro (lê o cache
+   * launched_lessons_cache no servidor); sem a rota, cai para a consulta
+   * por sala do método acima.
+   */
+  async getAllLaunchedLessonIds(): Promise<string[]> {
+    try {
+      const res = await pb.send<Record<string, unknown>>('/ceps/launched-lessons', {
+        method: 'GET',
+        requestKey: null,
+      })
+      const out = new Set<string>()
+      if (res && typeof res === 'object' && !Array.isArray(res)) {
+        for (const room of ['A', 'B', 'C', 'D'] as ClassroomId[]) {
+          const ids = res[room]
+          if (Array.isArray(ids)) {
+            for (const id of ids) {
+              if (id) out.add(String(id))
+            }
+          }
+        }
+      }
+      if (out.size > 0) return [...out]
+      // Resposta inesperada: cai para o caminho por sala abaixo.
+    } catch (err: any) {
+      const status = err?.status || err?.statusCode
+      // Erro de auth/negócio: propaga. Rota inexistente: usa o fallback.
+      if (status && status !== 404 && status !== 405) {
+        throw err
+      }
+      console.warn(
+        'Rota launched-lessons (todas as salas) indisponível; consultando por sala:',
+        err,
+      )
+    }
+
+    const rooms: ClassroomId[] = ['A', 'B', 'C', 'D']
+    const lists = await Promise.all(
+      rooms.map((room) => this.getLaunchedLessonIds(room).catch(() => [] as string[])),
+    )
+    return [...new Set(lists.flat())]
+  },
+
+  /**
    * Limpa a chamada de uma aula+sala: apaga TODOS os registros de presença
    * (attendances) daquela aula naquela sala, deixando o lançamento em aberto.
    * O servidor (POST /ceps/attendance-clear) apaga em transação e o hook de
