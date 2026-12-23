@@ -441,7 +441,7 @@ export default function CalendarPage() {
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
             {academicLoading
               ? 'Sábados letivos do ano, excluindo feriados e com planos por sala.'
-              : `${lessons.length > 0 ? `${lessons.length} Sábados` : 'Sábados'} letivos de ${selectedYearNum}, derivados da fonte única de verdade.`}
+              : `${lessons.length > 0 ? `${lessons.length} Sábados` : 'Sábados'} letivos de ${selectedYearNum}.`}
           </p>
         </div>
 

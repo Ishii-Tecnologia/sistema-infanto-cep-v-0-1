@@ -5,7 +5,6 @@ import {
   Search,
   Users,
   Baby,
-  RefreshCw,
   ListChecks,
   ClipboardList,
   CalendarDays,
@@ -84,7 +83,7 @@ function FestaNatalPageInner() {
   // Cache dos percentuais de presença (buscado UMA vez no mount, refrescável
   // pelo botão "Atualizar"). O modal da família apenas o consome — sem novas
   // requisições por abertura (v0.0.235).
-  const { refresh, refreshing } = useNatalPct()
+  useNatalPct()
 
   // Intervalo do ano letivo ATIVO (regra única em services/natalEntregas.ts):
   // alimenta o filtro de vigência do selo "Ok" e do contador "X de Y".
@@ -276,20 +275,6 @@ function FestaNatalPageInner() {
             >
               <ClipboardList className="h-4 w-4 mr-1.5" aria-hidden="true" />
               Elegibilidade
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={refresh}
-              disabled={refreshing}
-              title="Recarregar os percentuais de presença e as marcações da lista de entrega"
-            >
-              <RefreshCw
-                className={`h-4 w-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {refreshing ? 'Atualizando...' : 'Atualizar'}
             </Button>
           </div>
           {/* Mesmo padrão de voz dos campos de Famílias: VoiceTextInput

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
-import { lessonService, attendanceService } from '@/services/lessons'
+import { attendanceService } from '@/services/lessons'
+import { loadCalendarSaturdays } from '@/services/calendarSaturdays'
 import { familyService } from '@/services/families'
 import { libraryService } from '@/services/library'
 import { Lesson, BookLoan, Family } from '@/types'
@@ -28,11 +29,13 @@ export default function Index() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const { classrooms, schoolYear, pedagogicalPlans, loading: academicLoading } = useAcademic()
-  const [lessons, setLessons] = useState<Lesson[]>([])
+  const [sabadosLetivos, setSabadosLetivos] = useState(0)
+  const [calendarLessons, setCalendarLessons] = useState<Lesson[]>([])
   const [overdueLoans, setOverdueLoans] = useState<BookLoan[]>([])
   const [families, setFamilies] = useState<Family[]>([])
   const [libraryRules, setLibraryRules] = useState({ maxLoansPerChild: 2, loanDurationDays: 7 })
   const [nextLesson, setNextLesson] = useState<Lesson | null>(null)
+  const [nextLessonNumber, setNextLessonNumber] = useState(1)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -44,8 +47,8 @@ export default function Index() {
   const loadDashboardData = async () => {
     try {
       setLoading(true)
-      const [allLessons, allLoans, allFamilies, rules] = await Promise.all([
-        lessonService.getAll(schoolYear.year),
+      const [calendar, allLoans, allFamilies, rules] = await Promise.all([
+        loadCalendarSaturdays(schoolYear.year),
         libraryService.getAllLoans(),
         familyService.getAll(),
         libraryService.getLibraryRules(),
@@ -53,20 +56,28 @@ export default function Index() {
 
       setLibraryRules(rules)
 
-      setLessons(allLessons)
       setFamilies(allFamilies)
+      setSabadosLetivos(calendar.sabs.filter((s) => s.tipo === 'letivo').length)
+
+      // Aulas do Calendário em ordem cronológica (mesma lista de /calendario e /presenca)
+      const ordered = [...calendar.lessons].sort((a, b) =>
+        (a.date || '').slice(0, 10).localeCompare((b.date || '').slice(0, 10)),
+      )
+      setCalendarLessons(ordered)
+
+      // Fichas de tipo "Sábado Letivo • Aula #": aula do primeiro sábado a partir de hoje
+      // (não cancelado); se não houver próximo, a última do calendário.
+      const now = new Date()
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      const activeIdx = ordered.map((l, i) => ({ l, i })).filter(({ l }) => l.status !== 'canceled')
+      const upcoming = activeIdx.find(({ l }) => (l.date || '').slice(0, 10) >= todayIso)
+      const chosen = upcoming ?? activeIdx[activeIdx.length - 1]
+      setNextLesson(chosen ? chosen.l : null)
+      setNextLessonNumber(chosen ? chosen.i + 1 : 1)
 
       // Encontrar empréstimos atrasados
       const overdues = allLoans.filter((l) => l.status === 'overdue')
       setOverdueLoans(overdues)
-
-      // Encontrar próxima aula agendada (ou primeira aula ativa)
-      const scheduled = allLessons.filter((l) => l.status === 'scheduled')
-      if (scheduled.length > 0) {
-        setNextLesson(scheduled[0])
-      } else if (allLessons.length > 0) {
-        setNextLesson(allLessons[0])
-      }
     } catch (err) {
       console.error('Erro ao carregar dados do painel:', err)
     } finally {
@@ -99,7 +110,7 @@ export default function Index() {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             onClick={() => navigate('/presenca')}
-            className="bg-amber-400 hover:bg-amber-500 text-slate-950 font-semibold shadow-sm"
+            className="w-52 justify-center bg-amber-400 hover:bg-amber-500 text-slate-950 font-semibold shadow-sm"
           >
             <ClipboardCheck className="h-4 w-4 mr-2" />
             Fazer Chamada
@@ -107,7 +118,7 @@ export default function Index() {
           <Button
             onClick={() => navigate('/familias')}
             variant="outline"
-            className="bg-green-200 hover:bg-green-300 text-green-900 font-semibold border-green-300"
+            className="w-52 justify-center bg-green-200 hover:bg-green-300 text-green-900 font-semibold border-green-300"
           >
             <Users className="h-4 w-4 mr-2" />
             Cadastrar Famílias
@@ -140,9 +151,10 @@ export default function Index() {
             <Calendar className="h-4 w-4 text-sky-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{lessons.length}</div>
+            <div className="text-2xl font-bold">{sabadosLetivos}</div>
             <p className="text-xs text-muted-foreground mt-1">
-              {lessons.filter((l) => l.status === 'scheduled').length} aulas agendadas no ano letivo
+              {calendarLessons.filter((l) => l.status !== 'canceled').length} aulas agendadas no ano
+              letivo
             </p>
           </CardContent>
         </Card>
@@ -197,7 +209,7 @@ export default function Index() {
                     variant="outline"
                     className="bg-indigo-100 text-indigo-800 border-indigo-200"
                   >
-                    Sábado Letivo • Aula #{nextLesson?.session_number || 1}
+                    Sábado Letivo • Aula #{nextLessonNumber}
                   </Badge>
                   <span className="text-xs text-muted-foreground font-medium">
                     {formatDate(nextLesson?.date)}
