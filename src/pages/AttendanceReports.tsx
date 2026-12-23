@@ -145,6 +145,18 @@ export default function AttendanceReportsPage() {
     }
   }, [schoolYear.year])
 
+  // Ano letivo exibido no relatório de Frequência das Chamadas.
+  // Default: ano ativo (schoolYear.year) — o mesmo comportamento de antes.
+  // Pode ser trocado para outro ano que tenha calendário (ex.: 2026), para que
+  // lançamentos reais daquele ano não sejam descartados pelo filtro de vigência.
+  const [reportYear, setReportYear] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (schoolYear.year) setReportYear(schoolYear.year)
+  }, [schoolYear.year])
+
+  const reportYearEffective = reportYear ?? schoolYear.year ?? undefined
+
   // Filtros locais de busca e pendências
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [onlyLowAttendance, setOnlyLowAttendance] = useState<boolean>(false)
@@ -237,14 +249,14 @@ export default function AttendanceReportsPage() {
   // Carrega dados do servidor
   const fetchData = async () => {
     try {
-      if (!schoolYear.year) return
+      if (!reportYearEffective) return
       setLoading(true)
       // Responsáveis da Sala D já vêm do loadReportData (mesma consulta/escopo):
       // não se busca de novo.
       // Crianças ativas (escopo do operador) já vêm do loadReportData: não há
       // segunda consulta. Ordena por sala e nome, como o antigo loadActiveChildren.
       const [data, launchedIds] = await Promise.all([
-        attendanceReportService.loadReportData(schoolYear.year),
+        attendanceReportService.loadReportData(reportYearEffective),
         attendanceService.getAllLaunchedLessonIds().catch(() => [] as string[]),
       ])
       setRawData(data)
@@ -273,7 +285,8 @@ export default function AttendanceReportsPage() {
     if (!academicLoading) {
       fetchData()
     }
-  }, [schoolYear.year, academicLoading])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportYearEffective, academicLoading])
 
   // ========================================================
   // 0. Dados: Entregas da Sacolinha de Natal (natal_entregas)
@@ -347,11 +360,11 @@ export default function AttendanceReportsPage() {
       classroomId: selectedClassroom,
       periodType,
       month: periodType === 'month' ? selectedMonth : undefined,
-      year: schoolYear.year,
+      year: reportYearEffective,
       startDate: periodType === 'custom' ? startDate : undefined,
       endDate: periodType === 'custom' ? endDate : undefined,
     }
-  }, [selectedClassroom, periodType, selectedMonth, startDate, endDate, schoolYear.year])
+  }, [selectedClassroom, periodType, selectedMonth, startDate, endDate, reportYearEffective])
 
   const reportData: AttendanceReportData = useMemo(() => {
     return attendanceReportService.processReport(rawData, attendanceFilter)
@@ -545,23 +558,39 @@ export default function AttendanceReportsPage() {
   // Texto legível do período para cabeçalho e impressão
   const periodLabel = useMemo(() => {
     if (periodType === 'all') {
-      return `Ano Letivo ${academicLoading ? '...' : schoolYear.year} (Completo)`
+      return `Ano Letivo ${reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)} (Completo)`
     }
     if (periodType === 'month') {
       const m = MONTH_NAMES.find((item) => item.value === selectedMonth)
-      return `${m ? m.label : 'Mês'} de ${academicLoading ? '...' : schoolYear.year}`
+      return `${m ? m.label : 'Mês'} de ${reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}`
     }
     if (periodType === 'custom') {
       return `Período de ${formatDate(startDate)} até ${formatDate(endDate)}`
     }
     return 'Geral'
-  }, [periodType, selectedMonth, startDate, endDate, schoolYear.year, academicLoading])
+  }, [
+    periodType,
+    selectedMonth,
+    startDate,
+    endDate,
+    reportYearEffective,
+    schoolYear.year,
+    academicLoading,
+  ])
 
   const classroomLabel = useMemo(() => {
     if (selectedClassroom === 'ALL') return 'Todas as Salas (A, B, C e D)'
     const c = classrooms.find((item) => item.id === selectedClassroom)
     return c ? `${c.name} (${c.description})` : `Sala ${selectedClassroom}`
   }, [selectedClassroom, classrooms])
+
+  // Anos disponíveis no seletor de ano da Frequência: os que têm calendário
+  // (coleção ano_letivo), que hoje mapeiam os anos com aulas em lessons.
+  const reportYears = useMemo(() => {
+    const base = anosLetivos.map((a) => a.ano).filter((y) => y > 2000)
+    if (base.length === 0 && reportYearEffective) return [reportYearEffective]
+    return [...new Set(base)].sort((a, b) => b - a)
+  }, [anosLetivos, reportYearEffective])
 
   const reportCategoryTitle = useMemo(() => {
     switch (reportCategory) {
@@ -905,6 +934,34 @@ export default function AttendanceReportsPage() {
             {reportCategory === 'attendance' && (
               <>
                 <div className="space-y-1">
+                  <Label
+                    htmlFor="report-year-select"
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Ano Letivo
+                  </Label>
+                  <Select
+                    value={reportYearEffective ? String(reportYearEffective) : ''}
+                    onValueChange={(val) => {
+                      const y = Number(val)
+                      if (!Number.isNaN(y)) setReportYear(y)
+                    }}
+                  >
+                    <SelectTrigger id="report-year-select" className="h-9 text-xs">
+                      <SelectValue placeholder="Selecione o ano" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {reportYears.map((y) => (
+                        <SelectItem key={y} value={String(y)} className="text-xs">
+                          {y}
+                          {y === schoolYear.year ? ' (ativo)' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1">
                   <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Tipo de Período
                   </Label>
@@ -917,7 +974,8 @@ export default function AttendanceReportsPage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all" className="text-xs">
-                        Ano Completo ({academicLoading ? '...' : schoolYear.year})
+                        Ano Completo (
+                        {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)})
                       </SelectItem>
                       <SelectItem value="month" className="text-xs">
                         Mês Específico
@@ -944,7 +1002,8 @@ export default function AttendanceReportsPage() {
                       <SelectContent>
                         {MONTH_NAMES.map((m) => (
                           <SelectItem key={m.value} value={String(m.value)} className="text-xs">
-                            {m.label} de {academicLoading ? '...' : schoolYear.year}
+                            {m.label} de{' '}
+                            {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -1000,7 +1059,8 @@ export default function AttendanceReportsPage() {
                     </Label>
                     <div className="h-9 px-3 rounded-md border bg-slate-50 dark:bg-slate-900 flex items-center text-xs text-muted-foreground">
                       <CalendarDays className="h-3.5 w-3.5 mr-1.5 text-sky-600" />
-                      Ano Letivo {academicLoading ? '...' : schoolYear.year}
+                      Ano Letivo{' '}
+                      {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}
                     </div>
                   </div>
                 )}
@@ -1259,6 +1319,16 @@ export default function AttendanceReportsPage() {
                   Visão por Sábado / Aula ({reportData.lessonSummaries.length})
                 </TabsTrigger>
               </TabsList>
+
+              {/* Indicador do ano exibido (evita confundir com o ano ativo) */}
+              <span
+                aria-live="polite"
+                className="text-xs font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 rounded-full px-2.5 py-1 inline-flex items-center gap-1.5"
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                Exibindo ano letivo{' '}
+                {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}
+              </span>
 
               {/* Filtros rápidos da tabela de crianças */}
               <div className="flex items-center gap-2 flex-wrap">
