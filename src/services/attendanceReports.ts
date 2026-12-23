@@ -17,11 +17,10 @@ function chunk<T>(list: T[], size: number): T[][] {
 
 export interface AttendanceReportFilter {
   classroomId: ClassroomId | 'ALL'
-  periodType: 'month' | 'custom' | 'all'
+  /** 'all' = vigência completa do ano letivo escolhido; 'month' = um mês da vigência. */
+  periodType: 'month' | 'all'
   month?: number // 1-12
   year?: number
-  startDate?: string // YYYY-MM-DD
-  endDate?: string // YYYY-MM-DD
 }
 
 export interface ChildAttendanceSummary {
@@ -264,12 +263,18 @@ export const attendanceReportService = {
     const salaDGuardians = rawData.salaDGuardians || []
 
     // 1. Filtrar aulas pelo período escolhido
+    // - 'all' (Ano Completo): aulas já vieram restritas à vigência do ano
+    //   letivo escolhido (loadReportData) — sem restrição adicional.
+    // - 'month' (Mês): restringe ao mês/ano escolhidos.
+    // Tipos inesperados são tolerados para não zerar o relatório numa
+    // mudança futura do seletor.
+    const filterPeriod = filter.periodType === 'month' ? 'month' : 'all'
     const filteredLessons = lessons.filter((lesson) => {
       // Extrair data normalizada (YYYY-MM-DD)
       const rawDate = lesson.date ? lesson.date.slice(0, 10) : ''
       if (!rawDate) return false
 
-      if (filter.periodType === 'month' && filter.month) {
+      if (filterPeriod === 'month' && filter.month) {
         const lessonDate = new Date(rawDate + 'T12:00:00Z')
         const lessonMonth = lessonDate.getUTCMonth() + 1
         const lessonYear = lessonDate.getUTCFullYear()
@@ -277,12 +282,7 @@ export const attendanceReportService = {
         return lessonMonth === filter.month
       }
 
-      if (filter.periodType === 'custom') {
-        if (filter.startDate && rawDate < filter.startDate) return false
-        if (filter.endDate && rawDate > filter.endDate) return false
-      }
-
-      // 'all': sem restrição adicional além do ano ativo
+      // 'all': sem restrição adicional além da vigência do ano
       return true
     })
 

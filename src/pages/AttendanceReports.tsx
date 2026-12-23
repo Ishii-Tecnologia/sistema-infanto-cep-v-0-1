@@ -90,19 +90,6 @@ const MONTH_NAMES_FULL = [
   { value: 12, label: 'Dezembro' },
 ]
 
-const MONTH_NAMES = [
-  { value: 3, label: 'Março' },
-  { value: 4, label: 'Abril' },
-  { value: 5, label: 'Maio' },
-  { value: 6, label: 'Junho' },
-  { value: 7, label: 'Julho' },
-  { value: 8, label: 'Agosto' },
-  { value: 9, label: 'Setembro' },
-  { value: 10, label: 'Outubro' },
-  { value: 11, label: 'Novembro' },
-  { value: 12, label: 'Dezembro' },
-]
-
 export type ReportCategory =
   | 'attendance'
   | 'students_birthday'
@@ -129,21 +116,10 @@ export default function AttendanceReportsPage() {
 
   // Filtros principais
   const [selectedClassroom, setSelectedClassroom] = useState<ClassroomId | 'ALL'>('ALL')
-  const [periodType, setPeriodType] = useState<'all' | 'month' | 'custom'>('all')
-  const [selectedMonth, setSelectedMonth] = useState<number>(3) // Padrão Março
-  const [startDate, setStartDate] = useState<string>(
-    () => `${schoolYear.year || new Date().getFullYear()}-03-01`,
-  )
-  const [endDate, setEndDate] = useState<string>(
-    () => `${schoolYear.year || new Date().getFullYear()}-04-30`,
-  )
-
-  useEffect(() => {
-    if (schoolYear.year) {
-      setStartDate(`${schoolYear.year}-03-01`)
-      setEndDate(`${schoolYear.year}-04-30`)
-    }
-  }, [schoolYear.year])
+  // Tipo de Período: apenas "Ano Completo (ano ativo)" e "Mês" — o mês é
+  // limitado aos meses da vigência do ano letivo selecionado.
+  const [periodType, setPeriodType] = useState<'all' | 'month'>('all')
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null) // null = Ano Completo
 
   // Ano letivo exibido no relatório de Frequência das Chamadas.
   // Default: ano ativo (schoolYear.year) — o mesmo comportamento de antes.
@@ -386,12 +362,10 @@ export default function AttendanceReportsPage() {
     return {
       classroomId: selectedClassroom,
       periodType,
-      month: periodType === 'month' ? selectedMonth : undefined,
+      month: periodType === 'month' && selectedMonth ? selectedMonth : undefined,
       year: reportYearEffective,
-      startDate: periodType === 'custom' ? startDate : undefined,
-      endDate: periodType === 'custom' ? endDate : undefined,
     }
-  }, [selectedClassroom, periodType, selectedMonth, startDate, endDate, reportYearEffective])
+  }, [selectedClassroom, periodType, selectedMonth, reportYearEffective])
 
   const reportData: AttendanceReportData = useMemo(() => {
     return attendanceReportService.processReport(rawData, attendanceFilter)
@@ -582,28 +556,47 @@ export default function AttendanceReportsPage() {
     window.print()
   }
 
+  // Meses disponíveis no Tipo de Período: os da vigência do ano letivo
+  // SELECIONADO (reportYearEffective), não só do ano ativo — trocar o Ano
+  // Letivo no seletor muda também a lista de meses. Vigência lida do registro
+  // do ano em ano_letivo (data_inicio → data_fim); sem registro, cai para o
+  // ano completo (01/01 → 31/12).
+  const vigenciaReportYear = useMemo((): { start: string; end: string; found: boolean } => {
+    const ano = reportYearEffective
+    const rec = ano ? anosLetivos.find((a) => a.ano === ano) : undefined
+    const start = rec?.data_inicio
+      ? String(rec.data_inicio).slice(0, 10)
+      : ano
+        ? `${ano}-01-01`
+        : ''
+    const end = rec?.data_fim ? String(rec.data_fim).slice(0, 10) : ano ? `${ano}-12-31` : ''
+    return { start, end, found: !!rec }
+  }, [reportYearEffective, anosLetivos])
+
+  const periodMonths = useMemo(() => {
+    const { start, end } = vigenciaReportYear
+    if (!start || !end) return MONTH_NAMES_FULL
+    const sm = Number(start.slice(5, 7))
+    const em = Number(end.slice(5, 7))
+    if (Number.isNaN(sm) || Number.isNaN(em)) return MONTH_NAMES_FULL
+    return MONTH_NAMES_FULL.filter((m) => m.value >= sm && m.value <= em)
+  }, [vigenciaReportYear])
+
+  // Mês selecionado fora da vigência do ano recém-escolhido volta para
+  // Ano Completo (mesma proteção do filtro em si).
+  useEffect(() => {
+    if (!selectedMonth) return
+    if (!periodMonths.some((m) => m.value === selectedMonth)) setSelectedMonth(null)
+  }, [periodMonths, selectedMonth])
+
   // Texto legível do período para cabeçalho e impressão
   const periodLabel = useMemo(() => {
-    if (periodType === 'all') {
+    if (periodType === 'all' || !selectedMonth) {
       return `Ano Letivo ${reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)} (Completo)`
     }
-    if (periodType === 'month') {
-      const m = MONTH_NAMES.find((item) => item.value === selectedMonth)
-      return `${m ? m.label : 'Mês'} de ${reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}`
-    }
-    if (periodType === 'custom') {
-      return `Período de ${formatDate(startDate)} até ${formatDate(endDate)}`
-    }
-    return 'Geral'
-  }, [
-    periodType,
-    selectedMonth,
-    startDate,
-    endDate,
-    reportYearEffective,
-    schoolYear.year,
-    academicLoading,
-  ])
+    const m = MONTH_NAMES_FULL.find((item) => item.value === selectedMonth)
+    return `${m ? m.label : 'Mês'} de ${reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}`
+  }, [periodType, selectedMonth, reportYearEffective, schoolYear.year, academicLoading])
 
   const classroomLabel = useMemo(() => {
     if (selectedClassroom === 'ALL') return 'Todas as Salas (A, B, C e D)'
@@ -681,7 +674,7 @@ export default function AttendanceReportsPage() {
                     ? 'Todos os Meses (Ano Completo)'
                     : [...birthdayMonths]
                         .sort((a, b) => a - b)
-                        .map((n) => MONTH_NAMES.find((m) => Number(m.value) === n)?.label || n)
+                        .map((n) => MONTH_NAMES_FULL.find((m) => Number(m.value) === n)?.label || n)
                         .join(', ')}
                 </span>
               </div>
@@ -994,21 +987,17 @@ export default function AttendanceReportsPage() {
                   </Label>
                   <Select
                     value={periodType}
-                    onValueChange={(val) => setPeriodType(val as 'all' | 'month' | 'custom')}
+                    onValueChange={(val) => setPeriodType(val as 'all' | 'month')}
                   >
                     <SelectTrigger className="h-9 text-xs">
                       <SelectValue placeholder="Tipo de período" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all" className="text-xs">
-                        Ano Completo (
-                        {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)})
+                        Ano Completo (ano ativo)
                       </SelectItem>
                       <SelectItem value="month" className="text-xs">
-                        Mês Específico
-                      </SelectItem>
-                      <SelectItem value="custom" className="text-xs">
-                        Intervalo de Datas Personalizado
+                        Mês
                       </SelectItem>
                     </SelectContent>
                   </Select>
@@ -1016,18 +1005,21 @@ export default function AttendanceReportsPage() {
 
                 {periodType === 'month' && (
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <Label
+                      htmlFor="report-month-select"
+                      className="text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
                       Mês de Referência
                     </Label>
                     <Select
-                      value={String(selectedMonth)}
+                      value={selectedMonth ? String(selectedMonth) : ''}
                       onValueChange={(val) => setSelectedMonth(Number(val))}
                     >
-                      <SelectTrigger className="h-9 text-xs">
+                      <SelectTrigger id="report-month-select" className="h-9 text-xs">
                         <SelectValue placeholder="Selecione o mês" />
                       </SelectTrigger>
                       <SelectContent>
-                        {MONTH_NAMES.map((m) => (
+                        {periodMonths.map((m) => (
                           <SelectItem key={m.value} value={String(m.value)} className="text-xs">
                             {m.label} de{' '}
                             {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}
@@ -1035,60 +1027,6 @@ export default function AttendanceReportsPage() {
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
-                )}
-
-                {periodType === 'custom' && (
-                  <>
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Data Inicial
-                        </Label>
-                        {startDate && (
-                          <span className="text-[10px] text-sky-700 font-mono font-medium">
-                            {formatDate(startDate)}
-                          </span>
-                        )}
-                      </div>
-                      <Input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                        className="h-9 text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Data Final
-                        </Label>
-                        {endDate && (
-                          <span className="text-[10px] text-sky-700 font-mono font-medium">
-                            {formatDate(endDate)}
-                          </span>
-                        )}
-                      </div>
-                      <Input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                        className="h-9 text-xs"
-                      />
-                    </div>
-                  </>
-                )}
-
-                {periodType === 'all' && (
-                  <div className="space-y-1">
-                    <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Calendário Letivo
-                    </Label>
-                    <div className="h-9 px-3 rounded-md border bg-slate-50 dark:bg-slate-900 flex items-center text-xs text-muted-foreground">
-                      <CalendarDays className="h-3.5 w-3.5 mr-1.5 text-sky-600" />
-                      Ano Letivo{' '}
-                      {reportYearEffective ?? (academicLoading ? '...' : schoolYear.year)}
-                    </div>
                   </div>
                 )}
               </>
