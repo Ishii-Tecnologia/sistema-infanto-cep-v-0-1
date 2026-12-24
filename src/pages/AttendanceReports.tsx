@@ -59,6 +59,8 @@ import {
   ShieldAlert,
   Gift,
 } from 'lucide-react'
+
+import { MonthMultiSelect } from '@/components/reports/MonthMultiSelect'
 import { ChildAttendanceDetailModal } from '@/components/ChildAttendanceDetailModal'
 import { StudentsByClassroomReport } from '@/components/reports/StudentsByClassroomReport'
 import { StudentSizesReport } from '@/components/reports/StudentSizesReport'
@@ -1074,47 +1076,22 @@ export default function AttendanceReportsPage() {
             {/* Filtros específicos da Lista de Aniversariantes */}
             {reportCategory === 'birthdays_list' && (
               <>
-                <fieldset className="space-y-1">
-                  <legend className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Mês do Aniversário
-                  </legend>
-                  <div className="flex flex-wrap gap-1.5">
-                    {MONTH_NAMES_FULL.map((m) => {
-                      const n = Number(m.value)
-                      const active = birthdayMonths.includes(n)
-                      return (
-                        <Button
-                          key={m.value}
-                          type="button"
-                          size="sm"
-                          variant={active ? 'default' : 'outline'}
-                          aria-pressed={active}
-                          onClick={() =>
-                            setBirthdayMonths((prev) =>
-                              prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n],
-                            )
-                          }
-                          className="h-8 text-xs px-2.5"
-                        >
-                          {m.label}
-                        </Button>
-                      )
-                    })}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 text-xs px-2.5 font-bold text-fuchsia-700"
-                      onClick={() => setBirthdayMonths([])}
-                      disabled={birthdayMonths.length === 0}
-                    >
-                      Limpar (ano completo)
-                    </Button>
-                  </div>
+                  </Label>
+                  <MonthMultiSelect
+                    months={MONTH_NAMES_FULL.map((m) => ({
+                      value: Number(m.value),
+                      label: m.label,
+                    }))}
+                    selected={birthdayMonths}
+                    onChange={(months) => setBirthdayMonths(months)}
+                  />
                   <p className="text-[10px] text-muted-foreground">
-                    Marque um ou mais meses. Nenhum marcado = todos os meses.
+                    Marque um ou mais meses. Nenhum marcado = todos os meses (ano completo).
                   </p>
-                </fieldset>
+                </div>
 
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
